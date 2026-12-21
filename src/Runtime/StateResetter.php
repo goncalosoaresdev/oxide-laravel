@@ -1,0 +1,148 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OxidePhp\Laravel\Runtime;
+
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\Connection as DatabaseConnection;
+use Illuminate\Log\Context\Repository as ContextRepository;
+use Illuminate\Support\Facades\Facade;
+use Throwable;
+
+/**
+ * Resets per-request and per-delivery Laravel container state in persistent
+ * OxidePHP ZTS PHP worker threads to prevent cross-request and cross-tenant leaks.
+ */
+final class StateResetter
+{
+    private readonly string $defaultLocale;
+
+    /** @var list<callable(Application): void> */
+    private array $hooks = [];
+
+    /**
+     * @param  array<string, mixed>  $config
+     */
+    public function __construct(
+        private readonly Application $app,
+        private readonly TraceContext $traceContext,
+        private readonly array $config = [],
+    ) {
+        $this->defaultLocale = $app->getLocale();
+
+        $configuredHooks = $config['flush_hooks'] ?? [];
+        if (is_array($configuredHooks)) {
+            foreach ($configuredHooks as $hook) {
+                if (is_callable($hook)) {
+                    $this->hooks[] = $hook;
+                }
+            }
+        }
+    }
+
+    /**
+     * Register an additional callback invoked after every request/delivery.
+     *
+     * @param  callable(Application): void  $hook
+     */
+    public function addHook(callable $hook): self
+    {
+        $this->hooks[] = $hook;
+
+        return $this;
+    }
+
+    public function flush(): void
+    {
+        // Flush Context BEFORE forgetScopedInstances() because ContextRepository is scoped,
+        // and clear the Facade cache so Context::get() never reads a stale pre-flush instance.
+        if ($this->enabled('flush_laravel_context')) {
+            if ($this->app->resolved(ContextRepository::class)) {
+                /** @var ContextRepository $context */
+                $context = $this->app->make(ContextRepository::class);
+                $context->flush();
+            }
+            Facade::clearResolvedInstance(ContextRepository::class);
+        }
+
+        if ($this->enabled('flush_scoped_instances') && $this->app instanceof Container) {
+            $this->app->forgetScopedInstances();
+        }
+
+        if ($this->enabled('flush_auth_guards') && $this->app->resolved('auth')) {
+            $auth = $this->app->make('auth');
+            if (is_object($auth) && method_exists($auth, 'forgetGuards')) {
+                $auth->forgetGuards();
+            }
+        }
+
+        if ($this->enabled('flush_sessions') && $this->app->resolved('session')) {
+            $session = $this->app->make('session');
+            if (is_object($session) && method_exists($session, 'getDrivers')) {
+                foreach ($session->getDrivers() as $store) {
+                    if (is_object($store) && method_exists($store, 'flush')) {
+                        $store->flush();
+                    }
+                    if (is_object($store) && method_exists($store, 'setId')) {
+                        $store->setId(null);
+                    }
+                }
+            }
+        }
+
+        if ($this->enabled('flush_queued_cookies') && $this->app->resolved('cookie')) {
+            $cookie = $this->app->make('cookie');
+            if (is_object($cookie) && method_exists($cookie, 'flushQueuedCookies')) {
+                $cookie->flushQueuedCookies();
+            }
+        }
+
+        if ($this->enabled('flush_view_state') && $this->app->resolved('view')) {
+            $view = $this->app->make('view');
+            if (is_object($view) && method_exists($view, 'flushState')) {
+                $view->flushState();
+            }
+        }
+
+        if ($this->enabled('rollback_open_transactions') && $this->app->resolved('db')) {
+            $db = $this->app->make('db');
+            if (is_object($db) && method_exists($db, 'getConnections')) {
+                foreach ($db->getConnections() as $connection) {
+                    if ($connection instanceof DatabaseConnection) {
+                        while ($connection->transactionLevel() > 0) {
+                            try {
+                                $connection->rollBack();
+                            } catch (Throwable) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($this->enabled('flush_log_context') && $this->app->resolved('log')) {
+            $log = $this->app->make('log');
+            if (is_object($log) && method_exists($log, 'withoutContext')) {
+                $log->withoutContext();
+            }
+        }
+
+        $this->traceContext->reset();
+
+        if ($this->enabled('reset_locale') && $this->app->getLocale() !== $this->defaultLocale) {
+            $this->app->setLocale($this->defaultLocale);
+        }
+
+        foreach ($this->hooks as $hook) {
+            $hook($this->app);
+        }
+    }
+
+    private function enabled(string $key): bool
+    {
+        return (bool) ($this->config[$key] ?? true);
+    }
+}

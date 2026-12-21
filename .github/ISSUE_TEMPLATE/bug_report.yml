@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a bug, queue delivery issue, or Laravel compatibility problem
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! For security vulnerabilities, please use private reporting in [SECURITY.md](../../blob/main/SECURITY.md) instead of a public issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear summary of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: php_version
+    attributes:
+      label: PHP Version
+      options:
+        - "8.2"
+        - "8.3"
+        - "8.4"
+        - "8.5"
+        - "8.6"
+        - "Other"
+    validations:
+      required: true
+
+  - type: input
+    id: laravel_version
+    attributes:
+      label: Laravel & Package Version
+      placeholder: "e.g. Laravel 13.0, oxidephp/laravel 0.1.0, oxidephp v0.0.6"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction Steps
+      description: Minimal job, event handler, config snippet, or test case to reproduce the issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs & Stack Traces
+      render: shell
+      description: Paste logs or exception traces (redact any credentials or secrets).

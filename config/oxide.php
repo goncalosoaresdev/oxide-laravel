@@ -1,0 +1,132 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | Service Identity
+    |--------------------------------------------------------------------------
+    |
+    | Identifies this service in AMQP `app_id` metadata and outgoing headers.
+    |
+    */
+    'service_name' => env('OXIDE_SERVICE_NAME', env('APP_NAME', 'laravel')),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Native OxidePHP AMQP Queue Configuration
+    |--------------------------------------------------------------------------
+    |
+    | Defaults used by the `oxide_amqp` Laravel queue driver. You can also
+    | override any of these per connection in `config/queue.php`:
+    |
+    |   'oxide_amqp' => [
+    |       'driver' => 'oxide_amqp',
+    |       'queue' => env('OXIDE_AMQP_QUEUE', 'default'),
+    |       'exchange' => env('OXIDE_AMQP_QUEUE_EXCHANGE', ''),
+    |       'delay_strategy' => env('OXIDE_AMQP_DELAY_STRATEGY', 'ttl_dlx'),
+    |       'delay_queue_suffix' => '.delayed',
+    |       'confirm' => true,
+    |       'delivery_mode' => 2,
+    |       'failed_disposition' => 'ack', // 'ack' (recorded in failed_jobs) | 'nack' (route to DLX)
+    |   ],
+    |
+    */
+    'queue' => [
+        'connection' => env('OXIDE_QUEUE_CONNECTION', 'oxide_amqp'),
+        'exchange' => env('OXIDE_AMQP_QUEUE_EXCHANGE', ''),
+        'default' => env('OXIDE_AMQP_QUEUE', 'default'),
+        'confirm' => (bool) env('OXIDE_AMQP_CONFIRM', true),
+        'mandatory' => (bool) env('OXIDE_AMQP_MANDATORY', false),
+        'delivery_mode' => (int) env('OXIDE_AMQP_DELIVERY_MODE', 2),
+
+        /*
+         * Delayed job delivery strategy:
+         * - 'ttl_dlx': publishes to `{queue}{delay_queue_suffix}` (or `delay_exchange`) with
+         *              AMQP per-message `expiration` (ms) so RabbitMQ dead-letters it back
+         *              to the target queue when the TTL expires. Works with stock RabbitMQ.
+         * - 'delayed_exchange': publishes to `delay_exchange` with an `x-delay` header
+         *              (for RabbitMQ delayed-message exchange plugin).
+         * - 'immediate': ignores delay and publishes directly to the target queue.
+         */
+        'delay_strategy' => env('OXIDE_AMQP_DELAY_STRATEGY', 'ttl_dlx'),
+        'delay_exchange' => env('OXIDE_AMQP_DELAY_EXCHANGE', ''),
+        'delay_queue_suffix' => env('OXIDE_AMQP_DELAY_QUEUE_SUFFIX', '.delayed'),
+
+        /*
+         * Broker disposition once a job exceeds max tries and is logged to `failed_jobs`:
+         * - 'ack': acknowledge the broker delivery after recording in `failed_jobs` (default).
+         * - 'nack': negative-acknowledge without requeue so RabbitMQ routes it to a DLX too.
+         */
+        'failed_disposition' => env('OXIDE_AMQP_FAILED_DISPOSITION', 'ack'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Domain Event Bus & Consumer Routing
+    |--------------------------------------------------------------------------
+    |
+    | Map incoming AMQP event names / routing keys to invokable or Class@method
+    | handlers, or register classes annotated with #[Consume(...)].
+    |
+    */
+    'amqp' => [
+        'default_exchange' => env('OXIDE_AMQP_EXCHANGE', 'domain.events'),
+        'confirm' => (bool) env('OXIDE_AMQP_CONFIRM', true),
+        'delivery_mode' => (int) env('OXIDE_AMQP_DELIVERY_MODE', 2),
+
+        /**
+         * Explicit routing table:
+         *   'order.created' => App\Amqp\Handlers\HandleOrderCreated::class,
+         *   'billing.*'     => 'App\Amqp\Handlers\BillingHandler@handle',
+         */
+        'handlers' => [],
+
+        /**
+         * Classes annotated with #[OxidePhp\Laravel\Amqp\Attributes\Consume(...)].
+         */
+        'consumers' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Distributed Trace Context Propagation
+    |--------------------------------------------------------------------------
+    |
+    | Automatically carries W3C `traceparent`, `tracestate`, and `X-Request-Id`
+    | across HTTP ingress, Laravel Context/logs, outbound AMQP publishes, and
+    | incoming AMQP deliveries.
+    |
+    */
+    'tracing' => [
+        'enabled' => (bool) env('OXIDE_TRACING_ENABLED', true),
+        'request_id_header' => 'X-Request-Id',
+        'traceparent_header' => 'traceparent',
+        'tracestate_header' => 'tracestate',
+        'sync_log_context' => true,
+        'sync_laravel_context' => true,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Persistent Worker State Hygiene
+    |--------------------------------------------------------------------------
+    |
+    | Controls per-request / per-delivery cleanup in OxidePHP's persistent ZTS
+    | PHP workers to prevent cross-request or cross-tenant state leaks.
+    |
+    */
+    'state' => [
+        'flush_scoped_instances' => true,
+        'flush_auth_guards' => true,
+        'flush_sessions' => true,
+        'flush_queued_cookies' => true,
+        'flush_view_state' => true,
+        'rollback_open_transactions' => true,
+        'flush_log_context' => true,
+        'flush_laravel_context' => true,
+        'reset_locale' => true,
+        'flush_hooks' => [],
+    ],
+];

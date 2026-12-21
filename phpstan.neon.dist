@@ -1,0 +1,7 @@
+parameters:
+    level: 8
+    paths:
+        - src
+    scanFiles:
+        - stubs/oxide.php
+    tmpDir: .phpstan.cache
