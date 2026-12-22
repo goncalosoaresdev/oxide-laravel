@@ -24,7 +24,7 @@ Turns OxidePHP's embedded Rust + ZTS `libphp` runtime and native `oxide-amqp` en
   - Captures `X-Request-Id`, W3C `traceparent`, and `tracestate` from HTTP ingress (`PropagateTraceContext` middleware) into Laravel `Context` and `Log::withContext()`.
   - Automatically injects trace headers into outbound `dispatch()` and `Oxide::publish()` calls and restores them when AMQP workers execute the job/event.
 - **Persistent Worker State Hygiene (`StateResetter`)**
-  - Flushes scoped container instances, Laravel `Context`, `Log::withoutContext()`, auth guards, active session drivers, queued cookies, view state, uncommitted DB transactions, locale, and custom flush hooks after every request or delivery.
+  - Flushes scoped container instances, Laravel `Context`, `Log::withoutContext()`, auth guards, active session drivers, queued cookies, view state, route controllers, uncommitted DB transactions, locale, and custom flush hooks after every request or delivery.
 - **First-Class Testing & Static Analysis**
   - `Oxide::fake()` swaps both `Oxide::publish()` and the `oxide_amqp` Laravel queue driver to an in-memory fake with `assertPublished`, `assertPublishedTimes`, and `assertNothingPublished`.
   - Ships complete PHPStan / IDE stubs (`stubs/oxide.php`) for all `oxide_*` embedded C SAPI functions.
