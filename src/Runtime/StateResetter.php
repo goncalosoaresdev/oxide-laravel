@@ -8,6 +8,7 @@ use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Connection as DatabaseConnection;
 use Illuminate\Log\Context\Repository as ContextRepository;
+use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Facades\Facade;
 use Throwable;
 
@@ -103,6 +104,29 @@ final class StateResetter
             $view = $this->app->make('view');
             if (is_object($view) && method_exists($view, 'flushState')) {
                 $view->flushState();
+            }
+        }
+
+        if ($this->enabled('flush_route_controllers') && $this->app->resolved('router')) {
+            $router = $this->app->make('router');
+            if (is_object($router)) {
+                if (method_exists($router, 'current')) {
+                    $currentRoute = $router->current();
+                    if (is_object($currentRoute) && method_exists($currentRoute, 'flushController')) {
+                        $currentRoute->flushController();
+                    }
+                }
+
+                if (method_exists($router, 'getRoutes')) {
+                    $routes = $router->getRoutes();
+                    if (is_object($routes) && ! ($routes instanceof CompiledRouteCollection) && method_exists($routes, 'getRoutes')) {
+                        foreach ($routes->getRoutes() as $route) {
+                            if (is_object($route) && method_exists($route, 'flushController')) {
+                                $route->flushController();
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -6,6 +6,8 @@ namespace OxidePhp\Laravel\Tests;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Routing\RouteCollection;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Context;
 use OxidePhp\Laravel\Facades\Oxide;
 use OxidePhp\Laravel\Http\Middleware\PropagateTraceContext;
@@ -13,6 +15,7 @@ use OxidePhp\Laravel\Queue\DeliveryDispatcher;
 use OxidePhp\Laravel\Runtime\StateResetter;
 use OxidePhp\Laravel\Runtime\TraceContext;
 use OxidePhp\Laravel\Tests\Fixtures\SampleJob;
+use OxidePhp\Laravel\Tests\Fixtures\StatefulController;
 
 final class TracingAndStateTest extends TestCase
 {
@@ -91,5 +94,73 @@ final class TracingAndStateTest extends TestCase
         $this->assertSame($originalLocale, $this->app->getLocale());
         $this->assertNull(Context::get('tenant_id'));
         $this->assertTrue($hookCalled);
+    }
+
+    public function test_state_resetter_flushes_route_controllers_between_requests(): void
+    {
+        /** @var Router $router */
+        $router = $this->app->make('router');
+        $route = $router->get('/stateful', [StatefulController::class, 'index']);
+
+        $first = json_decode((string) $router->dispatch(Request::create('/stateful', 'GET'))->getContent(), true);
+        $this->assertSame(1, $first['calls']);
+        $this->assertInstanceOf(StatefulController::class, $route->controller);
+
+        /** @var StateResetter $resetter */
+        $resetter = $this->app->make(StateResetter::class);
+        $resetter->flush();
+
+        $this->assertNull($route->controller);
+        $this->assertNull($route->computedMiddleware);
+
+        $second = json_decode((string) $router->dispatch(Request::create('/stateful', 'GET'))->getContent(), true);
+        $this->assertSame(1, $second['calls']);
+        $this->assertNotSame($first['instance_id'], $second['instance_id']);
+    }
+
+    public function test_state_resetter_flushes_compiled_route_controllers(): void
+    {
+        /** @var Router $router */
+        $router = $this->app->make('router');
+        $router->get('/compiled-stateful', [StatefulController::class, 'index'])->name('compiled.stateful');
+
+        $routes = $router->getRoutes();
+        $this->assertInstanceOf(RouteCollection::class, $routes);
+        $router->setCompiledRoutes($routes->compile());
+
+        $first = json_decode((string) $router->dispatch(Request::create('/compiled-stateful', 'GET'))->getContent(), true);
+        $this->assertSame(1, $first['calls']);
+
+        /** @var StateResetter $resetter */
+        $resetter = $this->app->make(StateResetter::class);
+        $resetter->flush();
+
+        $currentRoute = $router->current();
+        $this->assertNotNull($currentRoute);
+        $this->assertNull($currentRoute->controller);
+        $this->assertNull($currentRoute->computedMiddleware);
+
+        $second = json_decode((string) $router->dispatch(Request::create('/compiled-stateful', 'GET'))->getContent(), true);
+        $this->assertSame(1, $second['calls']);
+        $this->assertNotSame($first['instance_id'], $second['instance_id']);
+    }
+
+    public function test_state_resetter_respects_disabled_flush_route_controllers_option(): void
+    {
+        /** @var Router $router */
+        $router = $this->app->make('router');
+        $router->get('/stateful-keep', [StatefulController::class, 'index']);
+
+        $first = json_decode((string) $router->dispatch(Request::create('/stateful-keep', 'GET'))->getContent(), true);
+        $this->assertSame(1, $first['calls']);
+
+        $resetter = new StateResetter($this->app, $this->app->make(TraceContext::class), [
+            'flush_route_controllers' => false,
+        ]);
+        $resetter->flush();
+
+        $second = json_decode((string) $router->dispatch(Request::create('/stateful-keep', 'GET'))->getContent(), true);
+        $this->assertSame(2, $second['calls']);
+        $this->assertSame($first['instance_id'], $second['instance_id']);
     }
 }

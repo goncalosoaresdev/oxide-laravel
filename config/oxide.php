@@ -123,6 +123,7 @@ return [
         'flush_sessions' => true,
         'flush_queued_cookies' => true,
         'flush_view_state' => true,
+        'flush_route_controllers' => true,
         'rollback_open_transactions' => true,
         'flush_log_context' => true,
         'flush_laravel_context' => true,
