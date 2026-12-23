@@ -7,8 +7,10 @@ namespace OxidePhp\Laravel\Queue;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Queue\Job as JobContract;
 use Illuminate\Queue\Jobs\Job;
+use Illuminate\Support\Sleep;
 use OxidePhp\Laravel\Amqp\Delivery;
 use OxidePhp\Laravel\Amqp\Disposition;
+use OxidePhp\Laravel\Amqp\Exceptions\AmqpPublishException;
 use Throwable;
 
 /**
@@ -69,7 +71,8 @@ class OxideJob extends Job implements JobContract
      *
      * Republishes the payload with an incremented `x-oxide-attempts` counter
      * (and optional delay) and ACKs the current delivery so RabbitMQ does not
-     * hot-loop redeliver the original message.
+     * hot-loop redeliver the original message. If the republish fails, the original
+     * is requeued instead, so the job is never lost.
      *
      * @param  int  $delay
      */
@@ -77,12 +80,21 @@ class OxideJob extends Job implements JobContract
     {
         parent::release($delay);
 
-        $this->oxideQueue->republishForRetry(
-            delivery: $this->delivery,
-            payload: $this->getRawBody(),
-            nextAttempts: $this->attempts() + 1,
-            delaySeconds: max(0, (int) $delay),
-        );
+        try {
+            $this->oxideQueue->republishForRetry(
+                delivery: $this->delivery,
+                payload: $this->getRawBody(),
+                nextAttempts: $this->attempts() + 1,
+                delaySeconds: max(0, (int) $delay),
+            );
+        } catch (AmqpPublishException $e) {
+            report($e);
+            // The broker redelivers at once; do not spin while it keeps refusing the retry.
+            Sleep::for(1)->second();
+            $this->disposition = Disposition::Requeue;
+
+            return;
+        }
 
         $this->disposition = Disposition::Ack;
     }

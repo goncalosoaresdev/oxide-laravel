@@ -9,6 +9,7 @@ use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Failed\FailedJobProviderInterface;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Sleep;
 use OxidePhp\Laravel\Amqp\Delivery;
 use OxidePhp\Laravel\Facades\Oxide;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
@@ -66,11 +67,25 @@ final class QueueDriverTest extends TestCase
 
         SampleJob::dispatch('later-job')->onQueue('emails')->delay(45);
 
-        $fake->assertPublishedTimes('emails.delayed', 1);
-        $published = $fake->published('emails.delayed')[0];
+        $fake->assertPublishedTimes('emails', 1);
+        $published = $fake->published('emails')[0];
 
-        $this->assertSame('45000', $published['options']['expiration']);
+        $this->assertSame(45000, $published['options']['delay_ms']);
+        $this->assertArrayNotHasKey('expiration', $published['options']);
         $this->assertSame('emails', $published['options']['headers']['x-oxide-target-queue']);
+    }
+
+    public function test_ttl_dlx_with_custom_delay_exchange_reports_missing_queues(): void
+    {
+        $this->app['config']->set('queue.connections.oxide_amqp.delay_exchange', 'jobs.wait');
+        $fake = Oxide::fake();
+
+        SampleJob::dispatch('later-job')->onQueue('emails')->delay(45);
+
+        $published = $fake->published('emails.delayed', 'jobs.wait')[0];
+        $this->assertSame('45000', $published['options']['expiration']);
+        $this->assertTrue($published['options']['mandatory']);
+        $this->assertArrayNotHasKey('delay_ms', $published['options']);
     }
 
     public function test_delayed_dispatch_supports_delayed_exchange_strategy(): void
@@ -101,14 +116,32 @@ final class QueueDriverTest extends TestCase
         $dispatcher = $this->app->make(DeliveryDispatcher::class);
         $disposition = $dispatcher->handle($this->deliveryFromPublished($initial));
 
-        // Original delivery is ACKed after republishing attempt #2 to the delayed queue (10s backoff)
+        // Original delivery is ACKed after republishing attempt #2 with a 10s delay
         $this->assertSame('ack', $disposition);
         $this->assertSame([], FailingJob::$failedReasons);
 
-        $fake->assertPublishedTimes('orders.delayed', 1);
-        $retryMsg = $fake->published('orders.delayed')[0];
+        $fake->assertPublishedTimes('orders', 1);
+        $retryMsg = $fake->published('orders')[0];
         $this->assertSame('2', $retryMsg['options']['headers'][Delivery::ATTEMPTS_HEADER]);
-        $this->assertSame('10000', $retryMsg['options']['expiration']);
+        $this->assertSame(10000, $retryMsg['options']['delay_ms']);
+        $this->assertTrue($retryMsg['options']['confirm']);
+    }
+
+    public function test_failed_retry_publish_requeues_the_original(): void
+    {
+        Sleep::fake();
+        $fake = Oxide::fake();
+
+        FailingJob::dispatch('transient-network-error')->onQueue('orders');
+        $initial = $fake->published('orders')[0];
+        $fake->reset();
+        $fake->shouldFailWith('broker unavailable');
+
+        $disposition = $this->app->make(DeliveryDispatcher::class)->handle($this->deliveryFromPublished($initial));
+
+        $this->assertSame('requeue', $disposition);
+        $this->assertSame([], FailingJob::$failedReasons);
+        Sleep::assertSleptTimes(1);
     }
 
     public function test_job_exceeding_max_tries_logs_to_failed_jobs_and_honors_failed_disposition(): void

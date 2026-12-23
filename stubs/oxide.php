@@ -116,6 +116,16 @@ function oxide_amqp_publish(string $exchange, string $routingKey, string $body, 
 }
 
 /**
+ * Publish an AMQP message that is routed to `$exchange` / `$routingKey` after `$delayMs` milliseconds.
+ *
+ * @param  array<string, mixed>  $options
+ */
+function oxide_amqp_publish_delayed(string $exchange, string $routingKey, string $body, int $delayMs, array $options = []): bool
+{
+    return false;
+}
+
+/**
  * Return the last error message recorded by `oxide_amqp_publish()` on this worker thread.
  */
 function oxide_amqp_last_error(): string
