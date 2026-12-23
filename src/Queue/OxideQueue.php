@@ -177,9 +177,24 @@ class OxideQueue extends Queue implements QueueContract
             return $jobId;
         }
 
-        // Default 'ttl_dlx': publish to `{queue}{delayQueueSuffix}` with per-message TTL expiration
+        // Default 'ttl_dlx': the runtime declares a queue for this delay length, which dead-letters
+        // the job back to the target queue.
+        if ($this->delayExchange === '') {
+            $publishOptions = $this->buildPublishOptions($jobId, $attempts, $extraHeaders, $options);
+            $publishOptions['delay_ms'] = $delaySeconds * 1000;
+            $exchange = is_string($options['exchange'] ?? null) ? $options['exchange'] : $this->exchange;
+
+            $this->transport->publish($exchange, $targetQueue, $payload, $publishOptions);
+
+            return $jobId;
+        }
+
+        // With a custom `delay_exchange` the application owns the delay topology: publish to
+        // `{queue}{delayQueueSuffix}` with a per-message TTL. `mandatory` turns a missing queue
+        // into an exception instead of a lost job.
         $publishOptions = $this->buildPublishOptions($jobId, $attempts, $extraHeaders, array_merge($options, [
             'expiration' => $delayMs,
+            'mandatory' => true,
         ]));
         $delayRoutingKey = $targetQueue.$this->delayQueueSuffix;
 
@@ -196,6 +211,8 @@ class OxideQueue extends Queue implements QueueContract
         $targetQueue = $delivery->queue !== '' ? $delivery->queue : $this->defaultQueue;
         $options = [
             'attempts' => max(1, $nextAttempts),
+            // The original is acked after this, so the broker must have taken the copy.
+            'confirm' => true,
             'headers' => [
                 'x-oxide-retried-from-delivery-tag' => (string) $delivery->deliveryTag,
             ],
@@ -204,7 +221,7 @@ class OxideQueue extends Queue implements QueueContract
         if ($delaySeconds > 0) {
             $this->laterRaw($delaySeconds, $payload, $targetQueue, $options);
         } else {
-            $this->pushRaw($payload, $targetQueue, $options);
+            $this->pushRaw($payload, $targetQueue, $options + ['mandatory' => true]);
         }
     }
 
@@ -260,8 +277,8 @@ class OxideQueue extends Queue implements QueueContract
             'content_type' => 'application/json',
             'type' => Delivery::QUEUE_JOB_TYPE,
             'delivery_mode' => $this->deliveryMode,
-            'confirm' => $this->confirm,
-            'mandatory' => $this->mandatory,
+            'confirm' => (bool) ($extraOptions['confirm'] ?? $this->confirm),
+            'mandatory' => (bool) ($extraOptions['mandatory'] ?? $this->mandatory),
             'headers' => $headers,
             'timestamp' => time(),
         ];

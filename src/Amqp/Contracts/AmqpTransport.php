@@ -11,6 +11,8 @@ interface AmqpTransport
     /**
      * Publish a message to RabbitMQ / AMQP.
      *
+     * A positive `delay_ms` option holds the message back for that long before it is routed.
+     *
      * @param  array<string, mixed>  $options
      *
      * @throws AmqpPublishException

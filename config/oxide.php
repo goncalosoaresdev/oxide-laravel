@@ -43,9 +43,12 @@ return [
 
         /*
          * Delayed job delivery strategy:
-         * - 'ttl_dlx': publishes to `{queue}{delay_queue_suffix}` (or `delay_exchange`) with
-         *              AMQP per-message `expiration` (ms) so RabbitMQ dead-letters it back
-         *              to the target queue when the TTL expires. Works with stock RabbitMQ.
+         * - 'ttl_dlx': the runtime declares one self-expiring queue per target and delay length,
+         *              which dead-letters the job back to the target queue. Works with stock
+         *              RabbitMQ; the AMQP user needs `configure` permission on `*.delayed.*`.
+         *              With `delay_exchange` set, jobs go to that exchange as
+         *              `{queue}{delay_queue_suffix}` with a per-message `expiration` instead, and
+         *              you must declare the queues yourself.
          * - 'delayed_exchange': publishes to `delay_exchange` with an `x-delay` header
          *              (for RabbitMQ delayed-message exchange plugin).
          * - 'immediate': ignores delay and publishes directly to the target queue.

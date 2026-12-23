@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Delayed jobs and retries with backoff were lost with the default `ttl_dlx` strategy unless a `{queue}.delayed` queue had been created by hand. The runtime now declares the delay queues. Needs a runtime with `oxide_amqp_publish_delayed()`; older ones throw an `AmqpPublishException`.
+- Short delays no longer wait behind longer ones in the same delay queue.
+- When a retry cannot be published, the original job is requeued instead of being dropped.
+- With a custom `delay_exchange` and `ttl_dlx`, a missing delay queue now throws instead of losing the job.
+
+### Changed
+- `Oxide::fake()` records delayed jobs under their target queue with a `delay_ms` option, not under `{queue}.delayed`.
+
 ## [0.0.1] - 2026-12-22
 
 ### Added

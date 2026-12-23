@@ -21,7 +21,20 @@ final class NativeOxideAmqpTransport implements AmqpTransport
             );
         }
 
-        $ok = \oxide_amqp_publish($exchange, $routingKey, $body, $options);
+        $delayMs = (int) ($options['delay_ms'] ?? 0);
+        unset($options['delay_ms']);
+
+        if ($delayMs > 0) {
+            if (! function_exists('oxide_amqp_publish_delayed')) {
+                throw new AmqpPublishException(
+                    'Delayed messages need an OxidePHP runtime with oxide_amqp_publish_delayed(). Update the runtime image.'
+                );
+            }
+            $ok = \oxide_amqp_publish_delayed($exchange, $routingKey, $body, $delayMs, $options);
+        } else {
+            $ok = \oxide_amqp_publish($exchange, $routingKey, $body, $options);
+        }
+
         if (! $ok) {
             $reason = function_exists('oxide_amqp_last_error')
                 ? \oxide_amqp_last_error()

@@ -16,7 +16,7 @@ Turns OxidePHP's embedded Rust + ZTS `libphp` runtime and native `oxide-amqp` en
 - **Native Laravel Queue Driver (`oxide_amqp`)**
   - Dispatch standard Laravel `ShouldQueue` jobs (`dispatch()`, `Bus::chain()`, `Bus::batch()`, `Mail::queue()`, queued notifications, `ShouldQueueAfterCommit`) directly through OxidePHP's pooled Rust `oxide_amqp_publish()` bridge with broker publisher confirms — zero per-request TCP/AMQP connection storms.
   - Consume jobs on OxidePHP's `OXIDE_MODE=amqp` persistent ZTS workers (`bin/oxide-queue-worker.php`) with Rust-managed background heartbeats (no more missed-heartbeat duplicate jobs), automatic retries with backoff, `failed_jobs` logging, graceful `SIGTERM` drain, and Prometheus `/metrics`.
-  - Configurable delayed-job delivery: stock RabbitMQ TTL + Dead-Letter Exchange (`ttl_dlx`, default), RabbitMQ delayed-message exchange (`delayed_exchange`), or `immediate`.
+  - Configurable delayed-job delivery: stock RabbitMQ TTL + Dead-Letter Exchange (`ttl_dlx`, default, delay queues are declared for you), RabbitMQ delayed-message exchange (`delayed_exchange`), or `immediate`.
 - **Unified Domain Event Bus & `#[Consume]` Routing**
   - Publish typed JSON/raw events via `Oxide::publish('order.created', [...])` with service `app_id`, persistent delivery, and broker confirms.
   - Route incoming cross-service events declaratively via `config/oxide.php` wildcards (`order.*`) or PHP 8.2+ `#[Consume(routingKey: 'order.created')]` attributes — right alongside standard Laravel jobs on the same worker pool.
