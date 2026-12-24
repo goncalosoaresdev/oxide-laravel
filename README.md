@@ -131,7 +131,38 @@ final class OrderConsumer
 }
 ```
 
-### 4. Testing Without Docker or RabbitMQ
+### 4. Retry Failed Events
+
+By default, a handler that throws gets one try. Give it more with a wait before each retry, in seconds (the last value repeats):
+
+```php
+#[Consume(routingKey: 'order.created', tries: 5, backoff: [5, 30, 120])]
+public function onCreated(Delivery $delivery, array $payload): void
+```
+
+`OXIDE_EVENTS_TRIES` and `OXIDE_EVENTS_BACKOFF` set the default for all handlers.
+
+- A retry goes only to the queue that failed, so other services do not receive the event again. The handler sees the original exchange and routing key, and `$delivery->attempts()`.
+- After the last try the event goes to the queue's dead-letter exchange. **RabbitMQ deletes it if the queue has none.**
+- Return `Disposition::Nack` to skip the remaining tries.
+- Handlers can see an event more than once and out of order. Every published event has a `message_id`, which stays the same across retries.
+- Only exceptions are retried. A handler stopped by `OXIDE_REQUEST_TIMEOUT` follows `OXIDE_AMQP_ON_TIMEOUT`, so set timeouts on HTTP and database calls below it.
+
+Events that nothing handles are dropped silently. Set `OXIDE_EVENTS_UNHANDLED=log` to get a warning, or `reject` to also dead-letter them. Set `OXIDE_EVENTS_MANDATORY=true` to make `Oxide::publish()` throw when an event reaches no queue.
+
+### 5. Inspect and Retry Dead Letters
+
+```bash
+php artisan oxide:dlq:list events.dlq --payload
+php artisan oxide:dlq:retry events.dlq --limit=50
+php artisan oxide:dlq:purge events.dlq
+```
+
+`oxide:dlq:retry` sends each message back to the queue it failed in, with its tries reset. If it is interrupted, messages can be duplicated but are not lost.
+
+The commands use the RabbitMQ management API, by default on port 15672 of the `OXIDE_AMQP_URL` host. Set `OXIDE_RABBITMQ_API_URL`, `OXIDE_RABBITMQ_API_USER` and `OXIDE_RABBITMQ_API_PASSWORD` if yours is elsewhere. The user needs the `management` tag.
+
+### 6. Testing Without Docker or RabbitMQ
 
 ```php
 use OxidePhp\Laravel\Facades\Oxide;

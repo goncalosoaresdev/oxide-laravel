@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Retries with backoff for domain events: `#[Consume(tries: 5, backoff: [5, 30, 120])]`, or `OXIDE_EVENTS_TRIES` and `OXIDE_EVENTS_BACKOFF` for all handlers. A retry only goes to the queue that failed.
+- `oxide:dlq:list`, `oxide:dlq:retry` and `oxide:dlq:purge` commands for dead-letter queues, using the RabbitMQ management API.
+- `OXIDE_EVENTS_UNHANDLED` logs or dead-letters events that have no handler. They are still dropped silently by default.
+- `OXIDE_EVENTS_MANDATORY` makes `Oxide::publish()` throw when an event reaches no queue.
+- Published events get a `message_id` unless you set one.
+
 ### Fixed
 - Delayed jobs and retries with backoff were lost with the default `ttl_dlx` strategy unless a `{queue}.delayed` queue had been created by hand. The runtime now declares the delay queues. Needs a runtime with `oxide_amqp_publish_delayed()`; older ones throw an `AmqpPublishException`.
 - Short delays no longer wait behind longer ones in the same delay queue.

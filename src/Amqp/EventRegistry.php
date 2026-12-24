@@ -20,21 +20,33 @@ final class EventRegistry
      *     routingKey: ?string,
      *     type: ?string,
      *     queue: ?string,
-     *     handler: callable|string
+     *     handler: callable|string,
+     *     tries: ?int,
+     *     backoff: int|list<int>|null
      * }>
      */
     private array $routes = [];
 
     /**
      * Register a handler for a routing key / event type pattern (supports `*` wildcards).
+     *
+     * @param  int|list<int>|null  $backoff
      */
-    public function on(string $pattern, callable|string $handler, ?string $queue = null): self
+    public function on(
+        string $pattern,
+        callable|string $handler,
+        ?string $queue = null,
+        ?int $tries = null,
+        int|array|null $backoff = null,
+    ): self
     {
         $this->routes[] = [
             'routingKey' => $pattern,
             'type' => $pattern,
             'queue' => $queue,
             'handler' => $handler,
+            'tries' => $tries,
+            'backoff' => $backoff,
         ];
 
         return $this;
@@ -42,14 +54,25 @@ final class EventRegistry
 
     /**
      * Register an explicit route matching specific delivery fields.
+     *
+     * @param  int|list<int>|null  $backoff
      */
-    public function addRoute(?string $routingKey, ?string $type, ?string $queue, callable|string $handler): self
+    public function addRoute(
+        ?string $routingKey,
+        ?string $type,
+        ?string $queue,
+        callable|string $handler,
+        ?int $tries = null,
+        int|array|null $backoff = null,
+    ): self
     {
         $this->routes[] = [
             'routingKey' => $routingKey,
             'type' => $type,
             'queue' => $queue,
             'handler' => $handler,
+            'tries' => $tries,
+            'backoff' => $backoff,
         ];
 
         return $this;
@@ -71,7 +94,9 @@ final class EventRegistry
                 routingKey: $meta->routingKey,
                 type: $meta->type,
                 queue: $meta->queue,
-                handler: $consumerClass
+                handler: $consumerClass,
+                tries: $meta->tries,
+                backoff: $meta->backoff,
             );
         }
 
@@ -83,7 +108,9 @@ final class EventRegistry
                     routingKey: $meta->routingKey,
                     type: $meta->type,
                     queue: $meta->queue,
-                    handler: sprintf('%s@%s', $consumerClass, $method->getName())
+                    handler: sprintf('%s@%s', $consumerClass, $method->getName()),
+                    tries: $meta->tries,
+                    backoff: $meta->backoff,
                 );
             }
         }
@@ -96,9 +123,19 @@ final class EventRegistry
      */
     public function match(Delivery $delivery): callable|string|null
     {
+        return $this->matchRoute($delivery)['handler'] ?? null;
+    }
+
+    /**
+     * Like match(), but returns the whole route including its retry settings.
+     *
+     * @return array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null}|null
+     */
+    public function matchRoute(Delivery $delivery): ?array
+    {
         foreach ($this->routes as $route) {
             if ($this->matchesRoute($delivery, $route)) {
-                return $route['handler'];
+                return $route;
             }
         }
 
@@ -106,7 +143,7 @@ final class EventRegistry
     }
 
     /**
-     * @return list<array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string}>
+     * @return list<array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null}>
      */
     public function all(): array
     {
@@ -114,7 +151,7 @@ final class EventRegistry
     }
 
     /**
-     * @param  array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string}  $route
+     * @param  array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null}  $route
      */
     private function matchesRoute(Delivery $delivery, array $route): bool
     {
