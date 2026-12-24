@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-24
+
 ### Added
 - Event classes: `#[Event('order.created', version: 1)]`, `Oxide::publish(new OrderCreated(...))`, and handlers that take the class as a parameter. An event that does not fit its class or version is dead-lettered without retries.
 - `oxide:events:export` and `oxide:events:check` keep a contract file of the events a service publishes and consumes, and fail on changes that break consumers.
@@ -44,5 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StateResetter` utility flushing scoped container instances, Laravel `Context`, `Log::withoutContext()`, auth guards, session drivers, queued cookies, view state, route controllers, uncommitted DB transactions, locale, and custom flush hooks.
 - Complete PHPStan/IDE stubs (`stubs/oxide.php`) for all OxidePHP embedded C SAPI functions.
 
-[Unreleased]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.2...HEAD
+[0.0.2]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/goncalosoaresdev/oxide-laravel/releases/tag/v0.0.1
