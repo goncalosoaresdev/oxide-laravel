@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace OxidePhp\Laravel\Amqp;
 
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use JsonException;
+use LogicException;
 use OxidePhp\Laravel\Amqp\Contracts\AmqpTransport;
 use OxidePhp\Laravel\Amqp\Exceptions\AmqpPublishException;
+use OxidePhp\Laravel\Events\EventSchema;
 use OxidePhp\Laravel\Runtime\TraceContext;
+use Stringable;
 
 /**
  * High-level OxidePHP AMQP publisher & runtime helper exposed via the `Oxide` facade.
@@ -32,14 +36,34 @@ final class OxideAmqp
      * With the outbox enabled, an event published inside a database transaction is stored with it
      * and sent after the commit.
      *
+     * Pass an object whose class has the #[Event] attribute instead of a routing key and payload to
+     * publish it under its own name and version: `publish(new OrderCreated(42))`.
+     *
      * @param  array<string, mixed>  $options
      */
     public function publish(
-        string $routingKey,
-        mixed $payload,
+        string|object $routingKey,
+        mixed $payload = null,
         ?string $exchange = null,
         array $options = [],
     ): void {
+        if ($routingKey instanceof Stringable && EventSchema::event($routingKey::class) === null) {
+            $routingKey = (string) $routingKey;
+        }
+        if (is_object($routingKey)) {
+            $object = $routingKey;
+            $event = EventSchema::event($object::class)
+                ?? throw new InvalidArgumentException('['.$object::class.'] needs the #[Event] attribute to be published.');
+            $this->checkListed($object::class);
+
+            $routingKey = $event->name;
+            $payload = EventSchema::toPayload($object);
+            $exchange ??= $event->exchange;
+            $options['type'] ??= $event->name;
+            $options['headers'] = [Delivery::EVENT_VERSION_HEADER => (string) $event->version]
+                + (is_array($options['headers'] ?? null) ? $options['headers'] : []);
+        }
+
         $targetExchange = $exchange ?? (string) ($this->config['default_exchange'] ?? 'domain.events');
 
         if (is_string($payload)) {
@@ -150,6 +174,15 @@ final class OxideAmqp
         return in_array($name, ['x-death', 'x-delivery-count', 'x-acquired-count'], true)
             || str_starts_with($name, 'x-first-death-')
             || str_starts_with($name, 'x-last-death-');
+    }
+
+    /** An event missing from the list would also be missing from the contract that CI checks. */
+    private function checkListed(string $class): void
+    {
+        $events = (array) ($this->config['events'] ?? []);
+        if (($this->config['check_events'] ?? false) && $events !== [] && ! in_array($class, $events, true)) {
+            throw new LogicException("Add [{$class}] to `oxide.amqp.events`, so `oxide:events:check` covers it.");
+        }
     }
 
     public function isOxideRuntime(): bool

@@ -19,9 +19,13 @@ use OxidePhp\Laravel\Amqp\OxideAmqp;
 use OxidePhp\Laravel\Console\DlqListCommand;
 use OxidePhp\Laravel\Console\DlqPurgeCommand;
 use OxidePhp\Laravel\Console\DlqRetryCommand;
+use OxidePhp\Laravel\Console\EventsCheckCommand;
+use OxidePhp\Laravel\Console\EventsCommand;
+use OxidePhp\Laravel\Console\EventsExportCommand;
 use OxidePhp\Laravel\Console\InboxPruneCommand;
 use OxidePhp\Laravel\Console\OutboxStatusCommand;
 use OxidePhp\Laravel\Console\OutboxWorkCommand;
+use OxidePhp\Laravel\Console\TopologyCommand;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
 use OxidePhp\Laravel\Queue\OxideQueueConnector;
 use OxidePhp\Laravel\Runtime\StateResetter;
@@ -72,6 +76,7 @@ class OxideServiceProvider extends ServiceProvider
             $config = $app->make('config');
             /** @var array<string, mixed> $amqpConfig */
             $amqpConfig = (array) $config->get('oxide.amqp', []);
+            $amqpConfig['check_events'] = ! $app->environment('production');
             $amqpConfig['service_name'] = (string) $config->get('oxide.service_name', 'laravel');
 
             return new OxideAmqp(
@@ -139,9 +144,13 @@ class OxideServiceProvider extends ServiceProvider
                 DlqListCommand::class,
                 DlqRetryCommand::class,
                 DlqPurgeCommand::class,
+                EventsCommand::class,
+                EventsCheckCommand::class,
+                EventsExportCommand::class,
                 InboxPruneCommand::class,
                 OutboxStatusCommand::class,
                 OutboxWorkCommand::class,
+                TopologyCommand::class,
             ]);
 
             $this->publishes([

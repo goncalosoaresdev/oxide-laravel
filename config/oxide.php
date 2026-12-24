@@ -115,6 +115,17 @@ return [
          * Classes annotated with #[OxidePhp\Laravel\Amqp\Attributes\Consume(...)].
          */
         'consumers' => [],
+
+        /**
+         * Classes with #[OxidePhp\Laravel\Events\Attributes\Event] that this service publishes.
+         * `oxide:events:export` writes them to the contract file, and `oxide:events:check` compares
+         * them with it. Once the list has entries, publishing a class that is not in it throws
+         * outside production.
+         */
+        'events' => [],
+
+        // Null uses `oxide-events.json` in the project root.
+        'contract' => null,
     ],
 
     /*
@@ -150,7 +161,7 @@ return [
     | RabbitMQ Management API
     |--------------------------------------------------------------------------
     |
-    | Used by the `oxide:dlq:*` commands. By default they take the host, user and
+    | Used by `oxide:dlq:*` and `oxide:topology`. By default they take the host, user and
     | vhost from `OXIDE_AMQP_URL` and use port 15672 over HTTP (15671 over HTTPS
     | for `amqps://`). The user needs the `management` tag.
     |

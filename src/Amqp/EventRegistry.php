@@ -6,25 +6,23 @@ namespace OxidePhp\Laravel\Amqp;
 
 use Illuminate\Support\Str;
 use OxidePhp\Laravel\Amqp\Attributes\Consume;
+use OxidePhp\Laravel\Events\EventSchema;
 use ReflectionClass;
 use ReflectionMethod;
+use ReflectionNamedType;
 
 /**
  * Maps incoming AMQP deliveries (by type, routing key, or queue pattern)
  * to container-resolved handler callables.
+ *
+ * `event` is the #[Event] class the handler takes as a parameter, if any.
+ *
+ * @phpstan-type Route array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool, event: ?class-string}
  */
 final class EventRegistry
 {
     /**
-     * @var list<array{
-     *     routingKey: ?string,
-     *     type: ?string,
-     *     queue: ?string,
-     *     handler: callable|string,
-     *     tries: ?int,
-     *     backoff: int|list<int>|null,
-     *     idempotent: bool
-     * }>
+     * @var list<Route>
      */
     private array $routes = [];
 
@@ -42,17 +40,7 @@ final class EventRegistry
         bool $idempotent = false,
     ): self
     {
-        $this->routes[] = [
-            'routingKey' => $pattern,
-            'type' => $pattern,
-            'queue' => $queue,
-            'handler' => $handler,
-            'tries' => $tries,
-            'backoff' => $backoff,
-            'idempotent' => $idempotent,
-        ];
-
-        return $this;
+        return $this->addRoute($pattern, $pattern, $queue, $handler, $tries, $backoff, $idempotent);
     }
 
     /**
@@ -70,6 +58,11 @@ final class EventRegistry
         bool $idempotent = false,
     ): self
     {
+        $event = self::eventClass($handler);
+        if ($event !== null && $routingKey === null && $type === null) {
+            $routingKey = $type = EventSchema::event($event)?->name;
+        }
+
         $this->routes[] = [
             'routingKey' => $routingKey,
             'type' => $type,
@@ -78,6 +71,7 @@ final class EventRegistry
             'tries' => $tries,
             'backoff' => $backoff,
             'idempotent' => $idempotent,
+            'event' => $event,
         ];
 
         return $this;
@@ -136,12 +130,12 @@ final class EventRegistry
     /**
      * Like match(), but returns the whole route including its retry settings.
      *
-     * @return array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool}|null
+     * @return Route|null
      */
     public function matchRoute(Delivery $delivery): ?array
     {
         foreach ($this->routes as $route) {
-            if ($this->matchesRoute($delivery, $route)) {
+            if ($this->matchesRoute($delivery, $route) && $this->matchesVersion($delivery, $route)) {
                 return $route;
             }
         }
@@ -150,7 +144,23 @@ final class EventRegistry
     }
 
     /**
-     * @return list<array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool}>
+     * Find a handler that wants this event, but in another version.
+     *
+     * @return Route|null
+     */
+    public function matchOtherVersion(Delivery $delivery): ?array
+    {
+        foreach ($this->routes as $route) {
+            if ($this->matchesRoute($delivery, $route) && ! $this->matchesVersion($delivery, $route)) {
+                return $route;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<Route>
      */
     public function all(): array
     {
@@ -158,7 +168,32 @@ final class EventRegistry
     }
 
     /**
-     * @param  array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool}  $route
+     * @param  Route  $route
+     */
+    private function matchesVersion(Delivery $delivery, array $route): bool
+    {
+        return $route['event'] === null
+            || EventSchema::event($route['event'])?->version === $delivery->eventVersion();
+    }
+
+    /**
+     * @return class-string|null
+     */
+    private static function eventClass(callable|string $handler): ?string
+    {
+        foreach (HandlerParameters::of($handler) as $parameter) {
+            $type = $parameter->getType();
+            if ($type instanceof ReflectionNamedType && EventSchema::event($type->getName()) !== null) {
+                /** @var class-string */
+                return $type->getName();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  Route  $route
      */
     private function matchesRoute(Delivery $delivery, array $route): bool
     {

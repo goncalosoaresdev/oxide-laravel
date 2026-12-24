@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Event classes: `#[Event('order.created', version: 1)]`, `Oxide::publish(new OrderCreated(...))`, and handlers that take the class as a parameter. An event that does not fit its class or version is dead-lettered without retries.
+- `oxide:events:export` and `oxide:events:check` keep a contract file of the events a service publishes and consumes, and fail on changes that break consumers.
+- `oxide:events` shows events and handlers, also as a Mermaid diagram across services.
+- `oxide:topology` creates the queues, dead-letter queues and bindings the handlers need.
+- `oxide_events_processed_total` on the runtime's `/metrics` counts events by outcome. Needs a runtime with `oxide_metric_inc()`.
+- `oxide:outbox:work --listen=0.0.0.0:9090` serves metrics about the outbox.
 - Transactional outbox (`OXIDE_OUTBOX=true`): events published inside a database transaction are saved with it and sent after the commit. `oxide:outbox:work` sends the ones that could not be sent right away, and `oxide:outbox:status` shows what is waiting.
 - `#[Consume(idempotent: true)]` runs a handler in a transaction and skips events it already processed. `oxide:inbox:prune` deletes old records.
 - Retries with backoff for domain events: `#[Consume(tries: 5, backoff: [5, 30, 120])]`, or `OXIDE_EVENTS_TRIES` and `OXIDE_EVENTS_BACKOFF` for all handlers. A retry only goes to the queue that failed.

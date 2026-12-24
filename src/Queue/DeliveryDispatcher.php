@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OxidePhp\Laravel\Queue;
 
+use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -19,10 +20,15 @@ use OxidePhp\Laravel\Amqp\Delivery;
 use OxidePhp\Laravel\Amqp\Disposition;
 use OxidePhp\Laravel\Amqp\EventRegistry;
 use OxidePhp\Laravel\Amqp\Exceptions\AmqpPublishException;
+use OxidePhp\Laravel\Amqp\HandlerParameters;
 use OxidePhp\Laravel\Amqp\Inbox;
 use OxidePhp\Laravel\Amqp\OxideAmqp;
+use OxidePhp\Laravel\Events\EventSchema;
+use OxidePhp\Laravel\Events\InvalidEventException;
+use OxidePhp\Laravel\Runtime\Metrics;
 use OxidePhp\Laravel\Runtime\StateResetter;
 use OxidePhp\Laravel\Runtime\TraceContext;
+use ReflectionNamedType;
 use Throwable;
 
 /**
@@ -33,6 +39,8 @@ use Throwable;
  *  2. Registered domain event handlers (`config('oxide.amqp.handlers')` / `#[Consume]` attributes),
  *     retried with backoff when they throw and have more than one try.
  *  3. Optional `OXIDE_AMQP_HANDLER` or Laravel's Event Dispatcher as fallback.
+ *
+ * @phpstan-import-type Route from EventRegistry
  */
 final class DeliveryDispatcher
 {
@@ -236,22 +244,91 @@ final class DeliveryDispatcher
     private function handleDomainEvent(Delivery $delivery): string|array
     {
         $route = $this->eventRegistry->matchRoute($delivery);
+        // Where the result alone does not tell what happened, the methods below set this.
+        $outcome = null;
 
         try {
-            if ($route['idempotent'] ?? false) {
-                return $this->runOnce($route['handler'], $delivery);
-            }
+            $result = $this->runRoute($route, $delivery, $outcome);
+            $action = is_array($result) ? ($result['action'] ?? '') : $result;
+            $outcome ??= Disposition::tryFrom(is_string($action) ? strtolower($action) : '')->value ?? 'other';
 
-            return $this->runEventHandler($route['handler'] ?? null, $delivery);
-        } catch (Throwable $e) {
-            return $this->handleEventException($delivery, $e, $route['tries'] ?? null, $route['backoff'] ?? null)->value;
+            return $result;
+        } finally {
+            $known = $route ?? $this->eventRegistry->matchOtherVersion($delivery);
+            Metrics::increment('oxide_events_processed_total', [
+                // The pattern, not the name that came in: anyone could send endless names.
+                'event' => $known === null ? 'other' : $known['routingKey'] ?? $known['type'] ?? '*',
+                'queue' => $delivery->queue,
+                'outcome' => $outcome ?? 'error',
+            ]);
         }
     }
 
     /**
+     * @param  Route|null  $route
      * @return string|array<string, mixed>
      */
-    private function runOnce(callable|string $handler, Delivery $delivery): string|array
+    private function runRoute(?array $route, Delivery $delivery, ?string &$outcome): string|array
+    {
+        try {
+            if ($route === null) {
+                if ($this->eventRegistry->matchOtherVersion($delivery) !== null) {
+                    throw new InvalidEventException(sprintf('No handler for version %d of [%s].', $delivery->eventVersion(), $delivery->eventName()));
+                }
+
+                return $this->runFallback($delivery, $outcome);
+            }
+
+            $handler = $route['handler'];
+            $arguments = $route['event'] === null
+                ? [$delivery, $delivery->payload()]
+                : $this->typedArguments($handler, $delivery);
+            $run = fn (): string|array => $this->normalizeDisposition($this->invokeHandler($handler, $arguments));
+
+            return $route['idempotent'] ? $this->runOnce($run, $delivery, $outcome) : $run();
+        } catch (InvalidEventException $e) {
+            report($e);
+            Log::error('AMQP event cannot be handled and was dead-lettered', [
+                'event' => $delivery->eventName(),
+                'version' => $delivery->eventVersion(),
+                'queue' => $delivery->queue,
+                'message_id' => $delivery->messageId,
+                'reason' => $e->getMessage(),
+            ]);
+            $outcome = 'invalid';
+
+            return Disposition::Reject->value;
+        } catch (Throwable $e) {
+            return $this->handleEventException($delivery, $e, $route['tries'] ?? null, $route['backoff'] ?? null, $outcome)->value;
+        }
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function typedArguments(callable|string $handler, Delivery $delivery): array
+    {
+        $payload = $delivery->payload();
+        $arguments = [];
+        foreach (HandlerParameters::of($handler) as $parameter) {
+            $type = $parameter->getType();
+            $name = $type instanceof ReflectionNamedType ? $type->getName() : '';
+            if (EventSchema::event($name) !== null) {
+                /** @var class-string $name */
+                $arguments[] = EventSchema::fromPayload($name, $payload);
+            } else {
+                $arguments[] = $name === Delivery::class ? $delivery : $payload;
+            }
+        }
+
+        return $arguments;
+    }
+
+    /**
+     * @param  Closure(): (string|array<string, mixed>)  $run
+     * @return string|array<string, mixed>
+     */
+    private function runOnce(Closure $run, Delivery $delivery, ?string &$outcome): string|array
     {
         if ($delivery->messageId === '') {
             Log::warning('AMQP event has no message_id, so duplicates cannot be detected', [
@@ -259,34 +336,33 @@ final class DeliveryDispatcher
                 'queue' => $delivery->queue,
             ]);
 
-            return $this->runEventHandler($handler, $delivery);
+            return $run();
         }
 
-        return $this->container->make(Inbox::class)->once(
-            $delivery,
-            fn (): string|array => $this->runEventHandler($handler, $delivery),
-        ) ?? Disposition::Ack->value;
+        $result = $this->container->make(Inbox::class)->once($delivery, $run);
+        if ($result === null) {
+            $outcome = 'duplicate';
+        }
+
+        return $result ?? Disposition::Ack->value;
     }
 
     /**
      * @return string|array<string, mixed>
      */
-    private function runEventHandler(callable|string|null $handler, Delivery $delivery): string|array
+    private function runFallback(Delivery $delivery, ?string &$outcome): string|array
     {
         $payload = $delivery->payload();
-
-        if ($handler !== null) {
-            return $this->normalizeDisposition($this->invokeHandler($handler, $delivery, $payload));
-        }
-
         $rawOrTyped = $this->arrayDeliveries ? $delivery->toArray() : $delivery;
 
         if ($this->fallbackHandler !== null && $this->fallbackHandler !== '') {
-            return $this->normalizeDisposition($this->invokeHandler($this->fallbackHandler, $rawOrTyped, $payload));
+            return $this->normalizeDisposition($this->invokeHandler($this->fallbackHandler, [$rawOrTyped, $payload]));
         }
 
         $events = $this->container->bound('events') ? $this->container->make('events') : null;
         if ($events === null || ! $events->hasListeners($delivery->eventName())) {
+            $outcome = 'unhandled';
+
             return $this->handleUnhandledEvent($delivery)->value;
         }
 
@@ -321,8 +397,9 @@ final class DeliveryDispatcher
 
     /**
      * @param  int|list<int>|null  $backoff
+     * @param-out string  $outcome
      */
-    private function handleEventException(Delivery $delivery, Throwable $e, ?int $tries, int|array|null $backoff): Disposition
+    private function handleEventException(Delivery $delivery, Throwable $e, ?int $tries, int|array|null $backoff, ?string &$outcome): Disposition
     {
         $retry = is_array($this->eventConfig['retry'] ?? null) ? $this->eventConfig['retry'] : [];
         $tries ??= (int) ($retry['tries'] ?? 1);
@@ -343,6 +420,8 @@ final class DeliveryDispatcher
                 'attempts' => $attempts,
             ]);
 
+            $outcome = 'failed';
+
             // Goes to the queue's dead-letter exchange.
             return Disposition::Nack;
         }
@@ -353,32 +432,34 @@ final class DeliveryDispatcher
             report($publishError);
             // The broker redelivers at once; do not spin while it keeps refusing the retry.
             Sleep::for(1)->second();
+            $outcome = 'requeue';
 
             return Disposition::Requeue;
         }
+        $outcome = 'retry';
 
         return Disposition::Ack;
     }
 
     /**
-     * @param  Delivery|array<string, mixed>  $delivery
+     * @param  list<mixed>  $arguments
      */
-    private function invokeHandler(callable|string $handler, Delivery|array $delivery, mixed $payload): mixed
+    private function invokeHandler(callable|string $handler, array $arguments): mixed
     {
         if (is_callable($handler)) {
-            return $handler($delivery, $payload);
+            return $handler(...$arguments);
         }
 
         if (str_contains($handler, '@')) {
             [$class, $method] = explode('@', $handler, 2);
             $instance = $this->container->make($class);
 
-            return $instance->{$method}($delivery, $payload);
+            return $instance->{$method}(...$arguments);
         }
 
         $instance = $this->container->make($handler);
 
-        return $instance($delivery, $payload);
+        return $instance(...$arguments);
     }
 
     /**
