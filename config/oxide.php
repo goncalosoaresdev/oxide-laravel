@@ -119,6 +119,34 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Transactional Outbox & Inbox
+    |--------------------------------------------------------------------------
+    |
+    | Publish and run the `oxide-migrations` first.
+    |
+    | Outbox: an event published inside a transaction on `connection` is stored
+    | with it and sent after the commit, so it is published if and only if the
+    | change was saved. Keep `php artisan oxide:outbox:work` running to send the
+    | events that could not be sent right away. Set `send_after_commit` to false
+    | to leave all sending to that command. Queued jobs do not use the outbox.
+    |
+    | Inbox: records the events that #[Consume(idempotent: true)] handlers have
+    | processed, on the same connection.
+    |
+    */
+    'outbox' => [
+        'enabled' => (bool) env('OXIDE_OUTBOX', false),
+        'connection' => env('OXIDE_OUTBOX_CONNECTION'),
+        'table' => 'oxide_outbox',
+        'send_after_commit' => (bool) env('OXIDE_OUTBOX_SEND_AFTER_COMMIT', true),
+    ],
+
+    'inbox' => [
+        'table' => 'oxide_inbox',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | RabbitMQ Management API
     |--------------------------------------------------------------------------
     |

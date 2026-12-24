@@ -19,6 +19,7 @@ use OxidePhp\Laravel\Amqp\Delivery;
 use OxidePhp\Laravel\Amqp\Disposition;
 use OxidePhp\Laravel\Amqp\EventRegistry;
 use OxidePhp\Laravel\Amqp\Exceptions\AmqpPublishException;
+use OxidePhp\Laravel\Amqp\Inbox;
 use OxidePhp\Laravel\Amqp\OxideAmqp;
 use OxidePhp\Laravel\Runtime\StateResetter;
 use OxidePhp\Laravel\Runtime\TraceContext;
@@ -237,10 +238,34 @@ final class DeliveryDispatcher
         $route = $this->eventRegistry->matchRoute($delivery);
 
         try {
+            if ($route['idempotent'] ?? false) {
+                return $this->runOnce($route['handler'], $delivery);
+            }
+
             return $this->runEventHandler($route['handler'] ?? null, $delivery);
         } catch (Throwable $e) {
             return $this->handleEventException($delivery, $e, $route['tries'] ?? null, $route['backoff'] ?? null)->value;
         }
+    }
+
+    /**
+     * @return string|array<string, mixed>
+     */
+    private function runOnce(callable|string $handler, Delivery $delivery): string|array
+    {
+        if ($delivery->messageId === '') {
+            Log::warning('AMQP event has no message_id, so duplicates cannot be detected', [
+                'event' => $delivery->eventName(),
+                'queue' => $delivery->queue,
+            ]);
+
+            return $this->runEventHandler($handler, $delivery);
+        }
+
+        return $this->container->make(Inbox::class)->once(
+            $delivery,
+            fn (): string|array => $this->runEventHandler($handler, $delivery),
+        ) ?? Disposition::Ack->value;
     }
 
     /**

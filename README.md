@@ -162,7 +162,49 @@ php artisan oxide:dlq:purge events.dlq
 
 The commands use the RabbitMQ management API, by default on port 15672 of the `OXIDE_AMQP_URL` host. Set `OXIDE_RABBITMQ_API_URL`, `OXIDE_RABBITMQ_API_USER` and `OXIDE_RABBITMQ_API_PASSWORD` if yours is elsewhere. The user needs the `management` tag.
 
-### 6. Testing Without Docker or RabbitMQ
+### 6. Never Lose or Repeat an Event
+
+Create the tables and turn on the outbox:
+
+```bash
+php artisan vendor:publish --tag=oxide-migrations
+php artisan migrate
+# then set OXIDE_OUTBOX=true
+```
+
+**Outbox.** An event published inside a database transaction is saved with it and sent after the commit. If the transaction rolls back, the event is never sent. If RabbitMQ is down, the request still succeeds and the event waits:
+
+```php
+DB::transaction(function () use ($data) {
+    $order = Order::create($data);
+    Oxide::publish('order.created', ['order_id' => $order->id]);
+});
+```
+
+Keep the sender running in its own container (same image, `php` as the entrypoint). It publishes events that could not be sent right after the commit. You can run several:
+
+```bash
+php artisan oxide:outbox:work
+php artisan oxide:outbox:status --max-age=300   # exits with 1 when events are stuck, for alerts
+```
+
+- Events published outside a transaction are sent at once, as without the outbox.
+- Queued jobs do not use the outbox.
+- An event can be sent twice, for example when a process dies right after sending, and events can arrive out of order.
+
+**Idempotent handlers.** This handler runs in a transaction that also records the event, so a duplicate changes your database once:
+
+```php
+#[Consume(routingKey: 'order.created', tries: 5, backoff: [5, 30, 120], idempotent: true)]
+```
+
+It covers changes on the outbox's database connection only. An email or a call to another API can still happen twice, so pass those a key such as `$delivery->messageId`. Schedule `oxide:inbox:prune` daily to forget events older than 14 days.
+
+### 7. Publish from Artisan and the Scheduler
+
+`Oxide::publish()` and the `oxide_amqp` queue also work in `php artisan` commands, the scheduler and `tinker`, in OxidePHP images newer than v0.0.9.
+
+### 8. Testing Without Docker or RabbitMQ
 
 ```php
 use OxidePhp\Laravel\Facades\Oxide;

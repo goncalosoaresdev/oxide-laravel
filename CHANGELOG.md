@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Transactional outbox (`OXIDE_OUTBOX=true`): events published inside a database transaction are saved with it and sent after the commit. `oxide:outbox:work` sends the ones that could not be sent right away, and `oxide:outbox:status` shows what is waiting.
+- `#[Consume(idempotent: true)]` runs a handler in a transaction and skips events it already processed. `oxide:inbox:prune` deletes old records.
 - Retries with backoff for domain events: `#[Consume(tries: 5, backoff: [5, 30, 120])]`, or `OXIDE_EVENTS_TRIES` and `OXIDE_EVENTS_BACKOFF` for all handlers. A retry only goes to the queue that failed.
 - `oxide:dlq:list`, `oxide:dlq:retry` and `oxide:dlq:purge` commands for dead-letter queues, using the RabbitMQ management API.
 - `OXIDE_EVENTS_UNHANDLED` logs or dead-letters events that have no handler. They are still dropped silently by default.
