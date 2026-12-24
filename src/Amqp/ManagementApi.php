@@ -10,7 +10,7 @@ use InvalidArgumentException;
 use OxidePhp\Laravel\Amqp\Exceptions\AmqpPublishException;
 
 /**
- * The few RabbitMQ management API calls the `oxide:dlq:*` commands need. Unlike
+ * The few RabbitMQ management API calls the `oxide:dlq:*` and `oxide:topology` commands need. Unlike
  * `oxide_amqp_publish()`, it also works in the plain `php` CLI.
  */
 final readonly class ManagementApi
@@ -20,7 +20,7 @@ final readonly class ManagementApi
         private string $url,
         private string $user,
         #[\SensitiveParameter] private string $password,
-        private string $vhost = '/',
+        public string $vhost = '/',
     ) {}
 
     /**
@@ -102,9 +102,69 @@ final readonly class ManagementApi
         $this->request()->delete($this->queuePath($queue).'/contents')->throw();
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findQueue(string $queue): ?array
+    {
+        return $this->find($this->queuePath($queue));
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findExchange(string $exchange): ?array
+    {
+        return $this->find($this->path('exchanges', $exchange));
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function bindings(string $queue): array
+    {
+        return array_values((array) $this->request()->get($this->queuePath($queue).'/bindings')->throw()->json());
+    }
+
+    public function createExchange(string $exchange, string $type): void
+    {
+        $this->request()->put($this->path('exchanges', $exchange), ['type' => $type, 'durable' => true])->throw();
+    }
+
+    /**
+     * @param  array<string, mixed>  $arguments
+     */
+    public function createQueue(string $queue, array $arguments): void
+    {
+        $this->request()->put($this->queuePath($queue), ['durable' => true, 'arguments' => (object) $arguments])->throw();
+    }
+
+    public function bind(string $queue, string $exchange, string $routingKey): void
+    {
+        $this->request()->post(
+            '/api/bindings/'.rawurlencode($this->vhost).'/e/'.rawurlencode($exchange).'/q/'.rawurlencode($queue),
+            ['routing_key' => $routingKey, 'arguments' => (object) []],
+        )->throw();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function find(string $path): ?array
+    {
+        $response = $this->request()->get($path);
+
+        return $response->notFound() ? null : (array) $response->throw()->json();
+    }
+
+    private function path(string $kind, string $name): string
+    {
+        return "/api/{$kind}/".rawurlencode($this->vhost).'/'.rawurlencode($name);
+    }
+
     private function queuePath(string $queue): string
     {
-        return '/api/queues/'.rawurlencode($this->vhost).'/'.rawurlencode($queue);
+        return $this->path('queues', $queue);
     }
 
     private function request(): PendingRequest

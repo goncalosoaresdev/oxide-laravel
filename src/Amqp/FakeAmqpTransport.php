@@ -7,6 +7,7 @@ namespace OxidePhp\Laravel\Amqp;
 use Closure;
 use OxidePhp\Laravel\Amqp\Contracts\AmqpTransport;
 use OxidePhp\Laravel\Amqp\Exceptions\AmqpPublishException;
+use OxidePhp\Laravel\Events\EventSchema;
 use PHPUnit\Framework\Assert;
 
 /**
@@ -149,7 +150,15 @@ final class FakeAmqpTransport implements AmqpTransport
      */
     private function filterMatches(string $routingKey, ?Closure $callback, ?string $exchange): array
     {
-        $candidates = $this->published($routingKey, $exchange);
+        $event = EventSchema::event($routingKey);
+        $candidates = $this->published($event->name ?? $routingKey, $exchange);
+        if ($event !== null) {
+            $version = (string) $event->version;
+            $candidates = array_values(array_filter(
+                $candidates,
+                static fn (array $msg): bool => ($msg['options']['headers'][Delivery::EVENT_VERSION_HEADER] ?? null) === $version,
+            ));
+        }
         if ($callback === null) {
             return $candidates;
         }

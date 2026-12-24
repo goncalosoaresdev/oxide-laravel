@@ -14,6 +14,7 @@ final readonly class Delivery
     public const ATTEMPTS_HEADER = 'x-oxide-attempts';
     public const ORIGINAL_EXCHANGE_HEADER = 'x-oxide-original-exchange';
     public const ORIGINAL_ROUTING_KEY_HEADER = 'x-oxide-original-routing-key';
+    public const EVENT_VERSION_HEADER = 'x-oxide-event-version';
     public const QUEUE_JOB_TYPE = 'laravel.queue.job';
 
     /**
@@ -164,6 +165,16 @@ final readonly class Delivery
         }
 
         return $this->redelivered ? 2 : 1;
+    }
+
+    /**
+     * Version of the #[Event] class it was published from; 1 for events published without a class.
+     */
+    public function eventVersion(): int
+    {
+        $version = $this->header(self::EVENT_VERSION_HEADER);
+
+        return is_numeric($version) ? (int) $version : 1;
     }
 
     /**

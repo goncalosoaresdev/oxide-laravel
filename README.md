@@ -200,11 +200,93 @@ php artisan oxide:outbox:status --max-age=300   # exits with 1 when events are s
 
 It covers changes on the outbox's database connection only. An email or a call to another API can still happen twice, so pass those a key such as `$delivery->messageId`. Schedule `oxide:inbox:prune` daily to forget events older than 14 days.
 
-### 7. Publish from Artisan and the Scheduler
+### 7. Define Events as Classes
+
+An event class gives publisher and consumer the same names and types:
+
+```php
+use OxidePhp\Laravel\Events\Attributes\Event;
+
+#[Event('order.created')]
+final readonly class OrderCreated
+{
+    public function __construct(
+        public int $orderId,
+        public Money $total,              // a class with public promoted properties
+        public CarbonImmutable $createdAt,
+        public ?string $note = null,
+    ) {}
+}
+
+Oxide::publish(new OrderCreated(42, $total, now()->toImmutable()));
+```
+
+The consuming service has its own class with the properties it needs. It takes the event name from the class:
+
+```php
+#[Consume(tries: 5, backoff: [5, 30, 120])]
+public function onCreated(OrderCreated $event, Delivery $delivery): void
+```
+
+- Every constructor parameter must be a public promoted property. Scalars, arrays, dates, backed enums and nested classes work.
+- Properties the class does not know are ignored. A missing or wrong one dead-letters the event without retries.
+- Events published as arrays also reach typed handlers, as version 1. Handlers that take `(Delivery $delivery, array $payload)` keep working.
+
+**Versions.** For a change that breaks consumers, add a class with `#[Event('order.created', version: 2)]`. First deploy consumers with a handler for each version, then publish the new one. An event in a version that no handler takes is dead-lettered, not dropped.
+
+### 8. Catch Breaking Changes in CI
+
+List the classes this service publishes in `config/oxide.php` under `amqp.events`, then write and commit the contract file:
+
+```bash
+php artisan oxide:events:export                      # writes oxide-events.json
+php artisan oxide:events:check                       # in CI: fails on a breaking change or an outdated file
+php artisan oxide:events:check --with=../contracts   # also checks against the files of your other services
+```
+
+Removing a property, changing its type, making it nullable or adding an enum value breaks consumers. Adding a property does not. `--with` takes files or directories, so collect the contract files where every pipeline can read them, such as a shared repository.
+
+`oxide:events` lists the events and their handlers. `oxide:events --with=../contracts --mermaid` draws which service sends what to whom.
+
+### 9. Create Queues and Bindings
+
+```bash
+php artisan oxide:topology           # shows what is missing in RabbitMQ
+php artisan oxide:topology --apply   # creates it
+```
+
+It creates a durable queue for your handlers (quorum by default), its `{queue}.dlq` dead-letter queue, the topic exchange and one binding per handler. It never changes or deletes anything: it warns about bindings without a handler, and prints a policy for queues that have no dead-letter exchange.
+
+It uses the management API, like the `oxide:dlq:*` commands, and the user needs the `configure`, `write` and `read` permissions. Leave `OXIDE_AMQP_DECLARE_QUEUE` off for these queues.
+
+### 10. Monitor Events
+
+With an OxidePHP image newer than v0.0.9, consumers add this counter to the runtime's `/metrics`:
+
+```
+oxide_events_processed_total{event="order.created",queue="billing",outcome="ack"} 12
+```
+
+`event` is the handler's pattern, or `other` when no handler wants the event.
+
+| Outcome | Meaning |
+| --- | --- |
+| `ack` | Handled |
+| `duplicate` | Skipped by an idempotent handler |
+| `retry` | Failed and will be tried again |
+| `failed` | Failed on its last try and was dead-lettered |
+| `invalid` | Did not fit the event class or its version, and was dead-lettered |
+| `unhandled` | Had no handler |
+| `error` | Failed with retries off, so `OXIDE_AMQP_ON_ERROR` applied |
+| `nack`, `reject`, `requeue`, `reject_requeue`, `other` | Returned by the handler |
+
+The outbox sender serves its own metrics with `php artisan oxide:outbox:work --listen=0.0.0.0:9090`: `oxide_outbox_waiting`, `oxide_outbox_oldest_seconds`, `oxide_outbox_sent_total` and `oxide_outbox_failed_total`. The totals cover that process only.
+
+### 11. Publish from Artisan and the Scheduler
 
 `Oxide::publish()` and the `oxide_amqp` queue also work in `php artisan` commands, the scheduler and `tinker`, in OxidePHP images newer than v0.0.9.
 
-### 8. Testing Without Docker or RabbitMQ
+### 12. Testing Without Docker or RabbitMQ
 
 ```php
 use OxidePhp\Laravel\Facades\Oxide;
@@ -215,6 +297,7 @@ Oxide::publish('order.created', ['order_id' => 42]);
 
 $fake->assertPublished('order.created', fn (array $msg) => $msg['decoded']['order_id'] === 42);
 $fake->assertPublishedTimes('order.created', 1);
+$fake->assertPublished(OrderCreated::class); // events published as objects
 ```
 
 ---

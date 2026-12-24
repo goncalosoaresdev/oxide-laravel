@@ -132,3 +132,23 @@ function oxide_amqp_last_error(): string
 {
     return '';
 }
+
+/**
+ * Add `$value` to a counter on `/metrics`. Returns false, with a warning, when it is refused.
+ *
+ * @param  array<string, scalar|null>  $labels
+ */
+function oxide_metric_inc(string $name, array $labels = [], float $value = 1.0): bool
+{
+    return false;
+}
+
+/**
+ * Set a gauge on `/metrics`. Returns false, with a warning, when it is refused.
+ *
+ * @param  array<string, scalar|null>  $labels
+ */
+function oxide_metric_set(string $name, float $value, array $labels = []): bool
+{
+    return false;
+}

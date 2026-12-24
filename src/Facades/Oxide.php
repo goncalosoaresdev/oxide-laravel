@@ -13,7 +13,7 @@ use OxidePhp\Laravel\Queue\OxideQueue;
 use RuntimeException;
 
 /**
- * @method static void publish(string $routingKey, mixed $payload, ?string $exchange = null, array<string, mixed> $options = [])
+ * @method static void publish(string|object $routingKey, mixed $payload = null, ?string $exchange = null, array<string, mixed> $options = [])
  * @method static void publishRaw(string $exchange, string $routingKey, string $body, array<string, mixed> $options = [])
  * @method static bool isOxideRuntime()
  * @method static AmqpTransport transport()
