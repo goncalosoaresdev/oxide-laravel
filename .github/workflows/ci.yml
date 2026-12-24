@@ -53,6 +53,7 @@ jobs:
             "illuminate/http:${{ matrix.laravel }}" \
             "illuminate/log:${{ matrix.laravel }}" \
             "illuminate/contracts:${{ matrix.laravel }}" \
+            "illuminate/console:${{ matrix.laravel }}" \
             --no-update
           composer require --dev "orchestra/testbench:${{ matrix.testbench }}" --no-update
           composer update --prefer-dist --no-interaction --no-progress

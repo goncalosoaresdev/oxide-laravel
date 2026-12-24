@@ -12,6 +12,8 @@ final readonly class Delivery
 {
     public const QUEUE_JOB_HEADER = 'x-oxide-queue-job';
     public const ATTEMPTS_HEADER = 'x-oxide-attempts';
+    public const ORIGINAL_EXCHANGE_HEADER = 'x-oxide-original-exchange';
+    public const ORIGINAL_ROUTING_KEY_HEADER = 'x-oxide-original-routing-key';
     public const QUEUE_JOB_TYPE = 'laravel.queue.job';
 
     /**
@@ -46,14 +48,24 @@ final readonly class Delivery
     public static function fromArray(array $raw): self
     {
         $headers = is_array($raw['headers'] ?? null) ? $raw['headers'] : [];
+        $exchange = (string) ($raw['exchange'] ?? '');
+        $routingKey = (string) ($raw['routing_key'] ?? '');
+
+        // A retried event comes back through the default exchange, addressed to its queue. Show
+        // handlers where it was first published, so they match and behave as on the first attempt.
+        if ($exchange === '' && is_scalar($headers[self::ORIGINAL_ROUTING_KEY_HEADER] ?? null)) {
+            $routingKey = (string) $headers[self::ORIGINAL_ROUTING_KEY_HEADER];
+            $originalExchange = $headers[self::ORIGINAL_EXCHANGE_HEADER] ?? '';
+            $exchange = is_scalar($originalExchange) ? (string) $originalExchange : '';
+        }
 
         return new self(
             queue: (string) ($raw['queue'] ?? ''),
             consumerTag: (string) ($raw['consumer_tag'] ?? ''),
             deliveryTag: (int) ($raw['delivery_tag'] ?? 0),
             redelivered: (bool) ($raw['redelivered'] ?? false),
-            exchange: (string) ($raw['exchange'] ?? ''),
-            routingKey: (string) ($raw['routing_key'] ?? ''),
+            exchange: $exchange,
+            routingKey: $routingKey,
             body: (string) ($raw['body'] ?? ''),
             headers: $headers,
             contentType: (string) ($raw['content_type'] ?? ''),

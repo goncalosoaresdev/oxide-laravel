@@ -6,12 +6,17 @@ namespace OxidePhp\Laravel;
 
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Queue\QueueManager;
 use Illuminate\Support\ServiceProvider;
 use OxidePhp\Laravel\Amqp\Contracts\AmqpTransport;
 use OxidePhp\Laravel\Amqp\EventRegistry;
+use OxidePhp\Laravel\Amqp\ManagementApi;
 use OxidePhp\Laravel\Amqp\NativeOxideAmqpTransport;
 use OxidePhp\Laravel\Amqp\OxideAmqp;
+use OxidePhp\Laravel\Console\DlqListCommand;
+use OxidePhp\Laravel\Console\DlqPurgeCommand;
+use OxidePhp\Laravel\Console\DlqRetryCommand;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
 use OxidePhp\Laravel\Queue\OxideQueueConnector;
 use OxidePhp\Laravel\Runtime\StateResetter;
@@ -71,6 +76,11 @@ class OxideServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->bind(ManagementApi::class, static fn (Application $app): ManagementApi => ManagementApi::fromConfig(
+            $app->make(HttpFactory::class),
+            (array) $app->make('config')->get('oxide.management', []),
+        ));
+
         $this->app->singleton(DeliveryDispatcher::class, static function (Application $app): DeliveryDispatcher {
             $config = $app->make('config');
             $connectionName = (string) $config->get('oxide.queue.connection', 'oxide_amqp');
@@ -84,6 +94,8 @@ class OxideServiceProvider extends ServiceProvider
                 stateResetter: $app->make(StateResetter::class),
                 connectionName: $connectionName,
                 fallbackHandler: is_string($fallback) && trim($fallback) !== '' ? trim($fallback) : null,
+                amqp: $app->make(OxideAmqp::class),
+                eventConfig: (array) $config->get('oxide.amqp', []),
             );
         });
 
@@ -106,6 +118,12 @@ class OxideServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
+            $this->commands([
+                DlqListCommand::class,
+                DlqRetryCommand::class,
+                DlqPurgeCommand::class,
+            ]);
+
             $this->publishes([
                 __DIR__.'/../config/oxide.php' => $this->app->configPath('oxide.php'),
             ], 'oxide-config');

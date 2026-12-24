@@ -79,6 +79,31 @@ return [
         'confirm' => (bool) env('OXIDE_AMQP_CONFIRM', true),
         'delivery_mode' => (int) env('OXIDE_AMQP_DELIVERY_MODE', 2),
 
+        /*
+         * Throw when a published event reaches no queue. Off by default, because an event that
+         * nobody consumes yet can be normal. Needs `confirm`.
+         */
+        'mandatory' => (bool) env('OXIDE_EVENTS_MANDATORY', false),
+
+        /*
+         * Retries for handlers that throw. #[Consume(tries: 5, backoff: [5, 30, 120])] overrides
+         * this per handler. After the last try the event goes to the queue's dead-letter exchange;
+         * RabbitMQ deletes it if the queue has none. With 1 try, `OXIDE_AMQP_ON_ERROR` applies.
+         */
+        'retry' => [
+            'tries' => (int) env('OXIDE_EVENTS_TRIES', 1),
+            'backoff' => env('OXIDE_EVENTS_BACKOFF', '5,30,120'),
+        ],
+
+        /*
+         * Events with no handler and no listener:
+         * - 'ack': drop them silently (default).
+         * - 'log': drop them and log a warning.
+         * - 'reject': log a warning and send them to the queue's dead-letter exchange.
+         * A wildcard listener such as Event::listen('*') counts as a listener for every event.
+         */
+        'unhandled' => env('OXIDE_EVENTS_UNHANDLED', 'ack'),
+
         /**
          * Explicit routing table:
          *   'order.created' => App\Amqp\Handlers\HandleOrderCreated::class,
@@ -90,6 +115,23 @@ return [
          * Classes annotated with #[OxidePhp\Laravel\Amqp\Attributes\Consume(...)].
          */
         'consumers' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | RabbitMQ Management API
+    |--------------------------------------------------------------------------
+    |
+    | Used by the `oxide:dlq:*` commands. By default they take the host, user and
+    | vhost from `OXIDE_AMQP_URL` and use port 15672 over HTTP (15671 over HTTPS
+    | for `amqps://`). The user needs the `management` tag.
+    |
+    */
+    'management' => [
+        'amqp_url' => env('OXIDE_AMQP_URL'),
+        'url' => env('OXIDE_RABBITMQ_API_URL'),
+        'user' => env('OXIDE_RABBITMQ_API_USER'),
+        'password' => env('OXIDE_RABBITMQ_API_PASSWORD'),
     ],
 
     /*
