@@ -70,6 +70,9 @@ final class StateResetter
 
         if ($this->enabled('flush_scoped_instances') && $this->app instanceof Container) {
             $this->app->forgetScopedInstances();
+            // Facades keep the object they resolved, which may be one of the scoped instances just dropped.
+            // Clear all of them: a facade can use an alias, so its name need not match the binding.
+            Facade::clearResolvedInstances();
         }
 
         if ($this->enabled('flush_auth_guards') && $this->app->resolved('auth')) {

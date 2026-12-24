@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Published events get a `message_id` unless you set one.
 
 ### Fixed
+- Facades of an application's own scoped bindings kept the object of an earlier message, so its data could leak into later ones.
 - Delayed jobs and retries with backoff were lost with the default `ttl_dlx` strategy unless a `{queue}.delayed` queue had been created by hand. The runtime now declares the delay queues. Needs a runtime with `oxide_amqp_publish_delayed()`; older ones throw an `AmqpPublishException`.
 - Short delays no longer wait behind longer ones in the same delay queue.
 - When a retry cannot be published, the original job is requeued instead of being dropped.
