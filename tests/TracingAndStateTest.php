@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace OxidePhp\Laravel\Tests;
 
+use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Facade;
 use OxidePhp\Laravel\Facades\Oxide;
 use OxidePhp\Laravel\Http\Middleware\PropagateTraceContext;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
@@ -16,6 +18,8 @@ use OxidePhp\Laravel\Runtime\StateResetter;
 use OxidePhp\Laravel\Runtime\TraceContext;
 use OxidePhp\Laravel\Tests\Fixtures\SampleJob;
 use OxidePhp\Laravel\Tests\Fixtures\StatefulController;
+use OxidePhp\Laravel\Tests\Fixtures\Tenant;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class TracingAndStateTest extends TestCase
 {
@@ -94,6 +98,58 @@ final class TracingAndStateTest extends TestCase
         $this->assertSame($originalLocale, $this->app->getLocale());
         $this->assertNull(Context::get('tenant_id'));
         $this->assertTrue($hookCalled);
+    }
+
+    /**
+     * @param  callable(Application): void  $bind
+     */
+    #[DataProvider('scopedBindings')]
+    public function test_facades_of_scoped_bindings_do_not_keep_data_after_a_delivery(callable $bind, string $accessor): void
+    {
+        $bind($this->app);
+        $facade = new class extends Facade
+        {
+            public static string $accessor = '';
+
+            protected static function getFacadeAccessor(): string
+            {
+                return self::$accessor;
+            }
+        };
+        $facade::$accessor = $accessor;
+
+        $fake = Oxide::fake();
+        SampleJob::dispatch('job')->onQueue('orders');
+
+        $first = $facade::getFacadeRoot();
+        $this->assertInstanceOf(Tenant::class, $first);
+        $first->id = 'tenant-42';
+
+        $this->app->make(DeliveryDispatcher::class)->handle($this->deliveryFromPublished($fake->published('orders')[0]));
+
+        $second = $facade::getFacadeRoot();
+        $this->assertInstanceOf(Tenant::class, $second);
+        $this->assertNull($second->id);
+        $this->assertSame($this->app->make(Tenant::class), $second);
+    }
+
+    /**
+     * @return array<string, array{callable(Application): void, string}>
+     */
+    public static function scopedBindings(): array
+    {
+        return [
+            'class name' => [static function (Application $app): void {
+                $app->scoped(Tenant::class);
+            }, Tenant::class],
+            'alias' => [static function (Application $app): void {
+                $app->scoped(Tenant::class);
+                $app->alias(Tenant::class, 'tenant');
+            }, 'tenant'],
+            'closure with a return type' => [static function (Application $app): void {
+                $app->scoped(static fn (): Tenant => new Tenant);
+            }, Tenant::class],
+        ];
     }
 
     public function test_state_resetter_flushes_route_controllers_between_requests(): void
