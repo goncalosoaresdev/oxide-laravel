@@ -17,7 +17,7 @@ final class NativeOxideAmqpTransport implements AmqpTransport
         if (! $this->isAvailable()) {
             throw new AmqpPublishException(
                 'oxide_amqp_publish() is not available in this PHP runtime. '
-                .'Run inside OxidePHP with OXIDE_AMQP_URL configured, or call Oxide::fake() in tests.'
+                .'Run inside OxidePHP with OXIDE_AMQP_URL configured (artisan needs an image newer than v0.0.9), or call Oxide::fake() in tests.'
             );
         }
 

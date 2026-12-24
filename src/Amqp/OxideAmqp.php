@@ -22,11 +22,15 @@ final class OxideAmqp
         private AmqpTransport $transport,
         private readonly TraceContext $traceContext,
         private readonly array $config = [],
+        private readonly ?Outbox $outbox = null,
     ) {}
 
     /**
      * Publish an event or payload (automatically JSON-encoded when array/object)
      * with broker confirms, service metadata, and trace context propagation.
+     *
+     * With the outbox enabled, an event published inside a database transaction is stored with it
+     * and sent after the commit.
      *
      * @param  array<string, mixed>  $options
      */
@@ -82,6 +86,13 @@ final class OxideAmqp
         $serviceName = (string) ($this->config['service_name'] ?? '');
         if (! isset($options['app_id']) && $serviceName !== '') {
             $options['app_id'] = $serviceName;
+        }
+
+        // Oxide::fake() records events at once: tests often run inside a transaction that never commits.
+        if ($this->outbox !== null && ! $this->transport instanceof FakeAmqpTransport && $this->outbox->shouldStore()) {
+            $this->outbox->store($this->transport, $exchange, $routingKey, $body, $options);
+
+            return;
         }
 
         $this->transport->publish($exchange, $routingKey, $body, $options);

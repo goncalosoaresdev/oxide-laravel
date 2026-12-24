@@ -22,7 +22,8 @@ final class EventRegistry
      *     queue: ?string,
      *     handler: callable|string,
      *     tries: ?int,
-     *     backoff: int|list<int>|null
+     *     backoff: int|list<int>|null,
+     *     idempotent: bool
      * }>
      */
     private array $routes = [];
@@ -38,6 +39,7 @@ final class EventRegistry
         ?string $queue = null,
         ?int $tries = null,
         int|array|null $backoff = null,
+        bool $idempotent = false,
     ): self
     {
         $this->routes[] = [
@@ -47,6 +49,7 @@ final class EventRegistry
             'handler' => $handler,
             'tries' => $tries,
             'backoff' => $backoff,
+            'idempotent' => $idempotent,
         ];
 
         return $this;
@@ -64,6 +67,7 @@ final class EventRegistry
         callable|string $handler,
         ?int $tries = null,
         int|array|null $backoff = null,
+        bool $idempotent = false,
     ): self
     {
         $this->routes[] = [
@@ -73,6 +77,7 @@ final class EventRegistry
             'handler' => $handler,
             'tries' => $tries,
             'backoff' => $backoff,
+            'idempotent' => $idempotent,
         ];
 
         return $this;
@@ -97,6 +102,7 @@ final class EventRegistry
                 handler: $consumerClass,
                 tries: $meta->tries,
                 backoff: $meta->backoff,
+                idempotent: $meta->idempotent,
             );
         }
 
@@ -111,6 +117,7 @@ final class EventRegistry
                     handler: sprintf('%s@%s', $consumerClass, $method->getName()),
                     tries: $meta->tries,
                     backoff: $meta->backoff,
+                    idempotent: $meta->idempotent,
                 );
             }
         }
@@ -129,7 +136,7 @@ final class EventRegistry
     /**
      * Like match(), but returns the whole route including its retry settings.
      *
-     * @return array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null}|null
+     * @return array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool}|null
      */
     public function matchRoute(Delivery $delivery): ?array
     {
@@ -143,7 +150,7 @@ final class EventRegistry
     }
 
     /**
-     * @return list<array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null}>
+     * @return list<array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool}>
      */
     public function all(): array
     {
@@ -151,7 +158,7 @@ final class EventRegistry
     }
 
     /**
-     * @param  array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null}  $route
+     * @param  array{routingKey: ?string, type: ?string, queue: ?string, handler: callable|string, tries: ?int, backoff: int|list<int>|null, idempotent: bool}  $route
      */
     private function matchesRoute(Delivery $delivery, array $route): bool
     {

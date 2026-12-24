@@ -11,12 +11,17 @@ use Illuminate\Queue\QueueManager;
 use Illuminate\Support\ServiceProvider;
 use OxidePhp\Laravel\Amqp\Contracts\AmqpTransport;
 use OxidePhp\Laravel\Amqp\EventRegistry;
+use OxidePhp\Laravel\Amqp\Inbox;
 use OxidePhp\Laravel\Amqp\ManagementApi;
 use OxidePhp\Laravel\Amqp\NativeOxideAmqpTransport;
+use OxidePhp\Laravel\Amqp\Outbox;
 use OxidePhp\Laravel\Amqp\OxideAmqp;
 use OxidePhp\Laravel\Console\DlqListCommand;
 use OxidePhp\Laravel\Console\DlqPurgeCommand;
 use OxidePhp\Laravel\Console\DlqRetryCommand;
+use OxidePhp\Laravel\Console\InboxPruneCommand;
+use OxidePhp\Laravel\Console\OutboxStatusCommand;
+use OxidePhp\Laravel\Console\OutboxWorkCommand;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
 use OxidePhp\Laravel\Queue\OxideQueueConnector;
 use OxidePhp\Laravel\Runtime\StateResetter;
@@ -73,8 +78,20 @@ class OxideServiceProvider extends ServiceProvider
                 transport: $app->make(AmqpTransport::class),
                 traceContext: $app->make(TraceContext::class),
                 config: $amqpConfig,
+                outbox: $config->get('oxide.outbox.enabled') ? $app->make(Outbox::class) : null,
             );
         });
+
+        $this->app->bind(Outbox::class, static fn (Application $app): Outbox => new Outbox(
+            $app->make('db'),
+            (array) $app->make('config')->get('oxide.outbox', []),
+        ));
+
+        $this->app->bind(Inbox::class, static fn (Application $app): Inbox => new Inbox(
+            $app->make('db'),
+            ['connection' => $app->make('config')->get('oxide.outbox.connection')]
+                + (array) $app->make('config')->get('oxide.inbox', []),
+        ));
 
         $this->app->bind(ManagementApi::class, static fn (Application $app): ManagementApi => ManagementApi::fromConfig(
             $app->make(HttpFactory::class),
@@ -122,11 +139,18 @@ class OxideServiceProvider extends ServiceProvider
                 DlqListCommand::class,
                 DlqRetryCommand::class,
                 DlqPurgeCommand::class,
+                InboxPruneCommand::class,
+                OutboxStatusCommand::class,
+                OutboxWorkCommand::class,
             ]);
 
             $this->publishes([
                 __DIR__.'/../config/oxide.php' => $this->app->configPath('oxide.php'),
             ], 'oxide-config');
+
+            $this->publishesMigrations([
+                __DIR__.'/../database/migrations' => $this->app->databasePath('migrations'),
+            ], 'oxide-migrations');
         }
     }
 }
