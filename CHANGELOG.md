@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- A guard injected as `Illuminate\Contracts\Auth\Guard` kept the user of an earlier message. Once a job or handler had logged a user in, code that gets the guard this way saw that user for all later messages of the worker. `Auth::` and `auth()` were not affected.
+
 ### Fixed
 - Queued jobs now run through Laravel's own queue worker, so they fail and retry as with `queue:work`:
   - Exceptions of failed jobs are reported to the exception handler. Before, they did not show up in logs or error trackers.
@@ -14,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A job with `retryUntil()` is retried until then. Before, `$tries` still applied, and without it the job failed on the first exception.
   - A job that releases itself and then throws is no longer queued twice.
   - `$maxExceptions` is respected.
+- Every login in a job or handler left its guard and user in memory.
 - Values remembered with `once()` and `Log::shareContext()` leaked into later messages.
 - `DB::whenQueryingForLongerThan()` added up the queries of all messages, and called its handler only once per worker.
 - The trace headers of an HTTP request could reach jobs and events of a later request whose route does not use `PropagateTraceContext`.
