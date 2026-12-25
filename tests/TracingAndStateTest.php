@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace OxidePhp\Laravel\Tests;
 
+use Closure;
+use Illuminate\Auth\GenericUser;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Foundation\Application;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
@@ -184,6 +189,25 @@ final class TracingAndStateTest extends TestCase
     {
         $this->deliver(static fn () => Log::shareContext(['tenant' => 'a']));
         $this->assertSame([], $this->deliver(static fn () => Log::sharedContext()));
+    }
+
+    public function test_an_injected_guard_does_not_keep_the_user_of_an_earlier_delivery(): void
+    {
+        $guards = Closure::bind(static fn (Container $app): int => count($app->reboundCallbacks['request'] ?? []), null, Container::class);
+        $left = [];
+        foreach (['a', null, 'b'] as $user) {
+            $seen = $this->deliver(static function () use ($user): array {
+                $before = app(Guard::class)->id();
+                if ($user !== null) {
+                    Auth::setUser(new GenericUser(['id' => $user]));
+                }
+
+                return [$before, app(Guard::class)->id(), Auth::id()];
+            });
+            $this->assertSame([null, $user, $user], $seen);
+            $left[] = $guards($this->app);
+        }
+        $this->assertSame([$left[0], $left[0], $left[0]], $left, 'Old guards stay in memory');
     }
 
     public function test_query_durations_are_counted_per_delivery(): void

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace OxidePhp\Laravel\Runtime;
 
+use Closure;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Guard;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Connection as DatabaseConnection;
 use Illuminate\Log\Context\Repository as ContextRepository;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Once;
+use ReflectionFunction;
 use Throwable;
 
 /**
@@ -85,6 +88,7 @@ final class StateResetter
             if (is_object($auth) && method_exists($auth, 'forgetGuards')) {
                 $auth->forgetGuards();
             }
+            $this->dropGuardReferences();
         }
 
         if ($this->enabled('flush_sessions') && $this->app->resolved('session')) {
@@ -177,6 +181,26 @@ final class StateResetter
         foreach ($this->hooks as $hook) {
             $hook($this->app);
         }
+    }
+
+    /**
+     * Two more places keep the old guards, with their user: the instance behind the `Guard` contract, and callbacks
+     * in the container that give each guard the new request.
+     */
+    private function dropGuardReferences(): void
+    {
+        $app = $this->app;
+        if (! $app instanceof Container) {
+            return;
+        }
+
+        $app->forgetInstance('auth.driver');
+        Closure::bind(static function () use ($app): void {
+            $app->reboundCallbacks['request'] = array_values(array_filter(
+                $app->reboundCallbacks['request'] ?? [],
+                static fn (Closure $callback): bool => ! ((new ReflectionFunction($callback))->getStaticVariables()['target'] ?? null) instanceof Guard,
+            ));
+        }, null, Container::class)();
     }
 
     private function enabled(string $key): bool
