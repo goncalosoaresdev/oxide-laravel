@@ -16,12 +16,6 @@ use OxidePhp\Laravel\Amqp\Delivery;
  */
 final class TraceContext
 {
-    private ?string $requestId = null;
-
-    private ?string $traceparent = null;
-
-    private ?string $tracestate = null;
-
     /**
      * @param  array<string, mixed>  $config
      */
@@ -32,24 +26,25 @@ final class TraceContext
 
     public function requestId(): ?string
     {
-        return $this->requestId;
+        return $this->values()->requestId;
     }
 
     public function traceparent(): ?string
     {
-        return $this->traceparent;
+        return $this->values()->traceparent;
     }
 
     public function tracestate(): ?string
     {
-        return $this->tracestate;
+        return $this->values()->tracestate;
     }
 
     public function set(?string $requestId, ?string $traceparent = null, ?string $tracestate = null): void
     {
-        $this->requestId = $this->normalize($requestId);
-        $this->traceparent = $this->normalize($traceparent);
-        $this->tracestate = $this->normalize($tracestate);
+        $values = $this->values();
+        $values->requestId = $this->normalize($requestId);
+        $values->traceparent = $this->normalize($traceparent);
+        $values->tracestate = $this->normalize($tracestate);
 
         if (! $this->isEnabled()) {
             return;
@@ -133,15 +128,16 @@ final class TraceContext
         $stateHeader = strtolower((string) ($this->config['tracestate_header'] ?? 'tracestate'));
 
         $existingLower = array_change_key_case($existingHeaders, CASE_LOWER);
+        $values = $this->values();
 
-        if ($this->requestId !== null && ! array_key_exists($reqIdHeader, $existingLower)) {
-            $existingHeaders[$reqIdHeader] = $this->requestId;
+        if ($values->requestId !== null && ! array_key_exists($reqIdHeader, $existingLower)) {
+            $existingHeaders[$reqIdHeader] = $values->requestId;
         }
-        if ($this->traceparent !== null && ! array_key_exists($traceHeader, $existingLower)) {
-            $existingHeaders[$traceHeader] = $this->traceparent;
+        if ($values->traceparent !== null && ! array_key_exists($traceHeader, $existingLower)) {
+            $existingHeaders[$traceHeader] = $values->traceparent;
         }
-        if ($this->tracestate !== null && ! array_key_exists($stateHeader, $existingLower)) {
-            $existingHeaders[$stateHeader] = $this->tracestate;
+        if ($values->tracestate !== null && ! array_key_exists($stateHeader, $existingLower)) {
+            $existingHeaders[$stateHeader] = $values->tracestate;
         }
 
         return $existingHeaders;
@@ -152,15 +148,16 @@ final class TraceContext
      */
     public function toLogContext(): array
     {
+        $values = $this->values();
         $ctx = [];
-        if ($this->requestId !== null) {
-            $ctx['request_id'] = $this->requestId;
+        if ($values->requestId !== null) {
+            $ctx['request_id'] = $values->requestId;
         }
-        if ($this->traceparent !== null) {
-            $ctx['traceparent'] = $this->traceparent;
+        if ($values->traceparent !== null) {
+            $ctx['traceparent'] = $values->traceparent;
         }
-        if ($this->tracestate !== null) {
-            $ctx['tracestate'] = $this->tracestate;
+        if ($values->tracestate !== null) {
+            $ctx['tracestate'] = $values->tracestate;
         }
 
         return $ctx;
@@ -168,9 +165,15 @@ final class TraceContext
 
     public function reset(): void
     {
-        $this->requestId = null;
-        $this->traceparent = null;
-        $this->tracestate = null;
+        $values = $this->values();
+        $values->requestId = null;
+        $values->traceparent = null;
+        $values->tracestate = null;
+    }
+
+    private function values(): TraceValues
+    {
+        return $this->container->make(TraceValues::class);
     }
 
     private function isEnabled(): bool

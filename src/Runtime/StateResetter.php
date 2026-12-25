@@ -10,6 +10,7 @@ use Illuminate\Database\Connection as DatabaseConnection;
 use Illuminate\Log\Context\Repository as ContextRepository;
 use Illuminate\Routing\CompiledRouteCollection;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Once;
 use Throwable;
 
 /**
@@ -75,6 +76,10 @@ final class StateResetter
             Facade::clearResolvedInstances();
         }
 
+        if ($this->enabled('flush_once')) {
+            Once::flush(); // values that once() remembers for a static method, a function or a singleton
+        }
+
         if ($this->enabled('flush_auth_guards') && $this->app->resolved('auth')) {
             $auth = $this->app->make('auth');
             if (is_object($auth) && method_exists($auth, 'forgetGuards')) {
@@ -133,12 +138,15 @@ final class StateResetter
             }
         }
 
-        if ($this->enabled('rollback_open_transactions') && $this->app->resolved('db')) {
+        if ($this->app->resolved('db')) {
             $db = $this->app->make('db');
             if (is_object($db) && method_exists($db, 'getConnections')) {
                 foreach ($db->getConnections() as $connection) {
                     if ($connection instanceof DatabaseConnection) {
-                        while ($connection->transactionLevel() > 0) {
+                        // DB::whenQueryingForLongerThan() counts per delivery, as in Laravel's queue worker
+                        $connection->resetTotalQueryDuration();
+                        $connection->allowQueryDurationHandlersToRunAgain();
+                        while ($this->enabled('rollback_open_transactions') && $connection->transactionLevel() > 0) {
                             try {
                                 $connection->rollBack();
                             } catch (Throwable) {
@@ -154,6 +162,9 @@ final class StateResetter
             $log = $this->app->make('log');
             if (is_object($log) && method_exists($log, 'withoutContext')) {
                 $log->withoutContext();
+            }
+            if (is_object($log) && method_exists($log, 'flushSharedContext')) {
+                $log->flushSharedContext();
             }
         }
 
