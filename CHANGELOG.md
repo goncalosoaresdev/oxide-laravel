@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-25
+
 ### Security
 - A guard injected as `Illuminate\Contracts\Auth\Guard` kept the user of an earlier message. Once a job or handler had logged a user in, code that gets the guard this way saw that user for all later messages of the worker. `Auth::` and `auth()` were not affected.
 
@@ -61,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StateResetter` utility flushing scoped container instances, Laravel `Context`, `Log::withoutContext()`, auth guards, session drivers, queued cookies, view state, route controllers, uncommitted DB transactions, locale, and custom flush hooks.
 - Complete PHPStan/IDE stubs (`stubs/oxide.php`) for all OxidePHP embedded C SAPI functions.
 
-[Unreleased]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.3...HEAD
+[0.0.3]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/goncalosoaresdev/oxide-laravel/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/goncalosoaresdev/oxide-laravel/releases/tag/v0.0.1
