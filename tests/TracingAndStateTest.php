@@ -10,12 +10,15 @@ use Illuminate\Http\Response;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Log;
 use OxidePhp\Laravel\Facades\Oxide;
 use OxidePhp\Laravel\Http\Middleware\PropagateTraceContext;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
 use OxidePhp\Laravel\Runtime\StateResetter;
 use OxidePhp\Laravel\Runtime\TraceContext;
+use OxidePhp\Laravel\Tests\Fixtures\CallbackJob;
 use OxidePhp\Laravel\Tests\Fixtures\SampleJob;
 use OxidePhp\Laravel\Tests\Fixtures\StatefulController;
 use OxidePhp\Laravel\Tests\Fixtures\Tenant;
@@ -150,6 +153,75 @@ final class TracingAndStateTest extends TestCase
                 $app->scoped(static fn (): Tenant => new Tenant);
             }, Tenant::class],
         ];
+    }
+
+    /**
+     * @param  callable(): mixed  $callback
+     */
+    private function deliver(callable $callback): mixed
+    {
+        $result = null;
+        CallbackJob::$callback = static function () use ($callback, &$result): void {
+            $result = $callback();
+        };
+        $fake = Oxide::fake();
+        CallbackJob::dispatch()->onQueue('orders');
+        $this->app->make(DeliveryDispatcher::class)->handle($this->deliveryFromPublished($fake->published('orders')[0]));
+        CallbackJob::$callback = null;
+
+        return $result;
+    }
+
+    public function test_once_values_do_not_reach_the_next_delivery(): void
+    {
+        foreach (['a', 'b'] as $tenant) {
+            CallbackJob::$tenant = $tenant;
+            $this->assertSame($tenant, $this->deliver(static fn () => CallbackJob::currentTenant()));
+        }
+    }
+
+    public function test_shared_log_context_does_not_reach_the_next_delivery(): void
+    {
+        $this->deliver(static fn () => Log::shareContext(['tenant' => 'a']));
+        $this->assertSame([], $this->deliver(static fn () => Log::sharedContext()));
+    }
+
+    public function test_query_durations_are_counted_per_delivery(): void
+    {
+        $this->app['config']->set('database.default', 'testing');
+        $slow = 0;
+        DB::connection()->whenQueryingForLongerThan(100, static function () use (&$slow): void {
+            $slow++;
+        });
+
+        foreach ([60.0, 60.0, 60.0] as $milliseconds) {
+            $this->deliver(static fn () => DB::connection()->logQuery('select 1', [], $milliseconds));
+        }
+        $this->assertSame(0, $slow);
+
+        foreach ([150.0, 150.0] as $milliseconds) {
+            $this->deliver(static fn () => DB::connection()->logQuery('select 1', [], $milliseconds));
+        }
+        $this->assertSame(2, $slow);
+    }
+
+    public function test_trace_does_not_reach_the_next_http_request(): void
+    {
+        $fake = Oxide::fake();
+        $request = Request::create('/traced', 'GET', server: ['HTTP_X_REQUEST_ID' => 'req-1']);
+        $this->app->make(PropagateTraceContext::class)->handle($request, static function (): Response {
+            CallbackJob::dispatch()->onQueue('traced');
+
+            return new Response('ok');
+        });
+
+        // The runtime's HTTP workers do this between requests. The next route does not use the middleware.
+        $this->app->forgetScopedInstances();
+        CallbackJob::dispatch()->onQueue('untraced');
+
+        $this->assertSame('req-1', $fake->published('traced')[0]['options']['correlation_id'] ?? null);
+        $this->assertArrayNotHasKey('x-request-id', $fake->published('untraced')[0]['options']['headers']);
+        $this->assertEmpty($fake->published('untraced')[0]['options']['correlation_id'] ?? null);
     }
 
     public function test_state_resetter_flushes_route_controllers_between_requests(): void

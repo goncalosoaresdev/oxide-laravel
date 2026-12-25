@@ -7,6 +7,7 @@ namespace OxidePhp\Laravel\Queue;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Queue\Job as JobContract;
 use Illuminate\Queue\Jobs\Job;
+use Illuminate\Queue\ManuallyFailedException;
 use Illuminate\Support\Sleep;
 use OxidePhp\Laravel\Amqp\Delivery;
 use OxidePhp\Laravel\Amqp\Disposition;
@@ -22,6 +23,8 @@ use Throwable;
 class OxideJob extends Job implements JobContract
 {
     private Disposition $disposition = Disposition::Ack;
+
+    private ?Throwable $failure = null;
 
     public function __construct(
         Container $container,
@@ -106,9 +109,23 @@ class OxideJob extends Job implements JobContract
      */
     public function fail($e = null): void
     {
-        parent::fail($e);
+        if (! $this->isDeleted()) {
+            $this->failure = $e ?? new ManuallyFailedException;
+        }
 
-        $this->disposition = $this->oxideQueue->failedDisposition();
+        try {
+            parent::fail($e);
+        } finally {
+            $this->disposition = $this->oxideQueue->failedDisposition();
+        }
+    }
+
+    /**
+     * Why the job failed for good, or null if it did not.
+     */
+    public function failure(): ?Throwable
+    {
+        return $this->failure;
     }
 
     public function setDisposition(Disposition $disposition): void

@@ -203,6 +203,7 @@ return [
     */
     'state' => [
         'flush_scoped_instances' => true,
+        'flush_once' => true,
         'flush_auth_guards' => true,
         'flush_sessions' => true,
         'flush_queued_cookies' => true,

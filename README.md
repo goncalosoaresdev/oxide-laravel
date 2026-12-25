@@ -15,7 +15,7 @@ Turns OxidePHP's embedded Rust + ZTS `libphp` runtime and native `oxide-amqp` en
 
 - **Native Laravel Queue Driver (`oxide_amqp`)**
   - Dispatch standard Laravel `ShouldQueue` jobs (`dispatch()`, `Bus::chain()`, `Bus::batch()`, `Mail::queue()`, queued notifications, `ShouldQueueAfterCommit`) directly through OxidePHP's pooled Rust `oxide_amqp_publish()` bridge with broker publisher confirms — zero per-request TCP/AMQP connection storms.
-  - Consume jobs on OxidePHP's `OXIDE_MODE=amqp` persistent ZTS workers (`bin/oxide-queue-worker.php`) with Rust-managed background heartbeats (no more missed-heartbeat duplicate jobs), automatic retries with backoff, `failed_jobs` logging, graceful `SIGTERM` drain, and Prometheus `/metrics`.
+  - Consume jobs on OxidePHP's `OXIDE_MODE=amqp` persistent ZTS workers (`bin/oxide-queue-worker.php`) with Rust-managed background heartbeats (no more missed-heartbeat duplicate jobs), Laravel's own handling of retries, failures and job events, graceful `SIGTERM` drain, and Prometheus `/metrics`.
   - Configurable delayed-job delivery: stock RabbitMQ TTL + Dead-Letter Exchange (`ttl_dlx`, default, delay queues are declared for you), RabbitMQ delayed-message exchange (`delayed_exchange`), or `immediate`.
 - **Unified Domain Event Bus & `#[Consume]` Routing**
   - Publish typed JSON/raw events via `Oxide::publish('order.created', [...])` with service `app_id`, persistent delivery, and broker confirms.
@@ -24,7 +24,7 @@ Turns OxidePHP's embedded Rust + ZTS `libphp` runtime and native `oxide-amqp` en
   - Captures `X-Request-Id`, W3C `traceparent`, and `tracestate` from HTTP ingress (`PropagateTraceContext` middleware) into Laravel `Context` and `Log::withContext()`.
   - Automatically injects trace headers into outbound `dispatch()` and `Oxide::publish()` calls and restores them when AMQP workers execute the job/event.
 - **Persistent Worker State Hygiene (`StateResetter`)**
-  - Flushes scoped container instances, Laravel `Context`, `Log::withoutContext()`, auth guards, active session drivers, queued cookies, view state, route controllers, uncommitted DB transactions, locale, and custom flush hooks after every request or delivery.
+  - Flushes scoped container instances, Laravel `Context`, log context, `once()` values, auth guards, active session drivers, queued cookies, view state, route controllers, uncommitted DB transactions, locale, and custom flush hooks after every request or delivery.
 - **First-Class Testing & Static Analysis**
   - `Oxide::fake()` swaps both `Oxide::publish()` and the `oxide_amqp` Laravel queue driver to an in-memory fake with `assertPublished`, `assertPublishedTimes`, and `assertNothingPublished`.
   - Ships complete PHPStan / IDE stubs (`stubs/oxide.php`) for all `oxide_*` embedded C SAPI functions.

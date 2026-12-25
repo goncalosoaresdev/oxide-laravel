@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OxidePhp\Laravel;
 
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Queue\QueueManager;
@@ -27,9 +28,11 @@ use OxidePhp\Laravel\Console\OutboxStatusCommand;
 use OxidePhp\Laravel\Console\OutboxWorkCommand;
 use OxidePhp\Laravel\Console\TopologyCommand;
 use OxidePhp\Laravel\Queue\DeliveryDispatcher;
+use OxidePhp\Laravel\Queue\DeliveryWorker;
 use OxidePhp\Laravel\Queue\OxideQueueConnector;
 use OxidePhp\Laravel\Runtime\StateResetter;
 use OxidePhp\Laravel\Runtime\TraceContext;
+use OxidePhp\Laravel\Runtime\TraceValues;
 
 class OxideServiceProvider extends ServiceProvider
 {
@@ -38,6 +41,8 @@ class OxideServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../config/oxide.php', 'oxide');
 
         $this->app->singleton(AmqpTransport::class, static fn (): AmqpTransport => new NativeOxideAmqpTransport());
+
+        $this->app->scoped(TraceValues::class);
 
         $this->app->singleton(TraceContext::class, static function (Application $app): TraceContext {
             /** @var array<string, mixed> $tracingConfig */
@@ -102,6 +107,14 @@ class OxideServiceProvider extends ServiceProvider
             $app->make(HttpFactory::class),
             (array) $app->make('config')->get('oxide.management', []),
         ));
+
+        // One per job, so that Event::fake() and Exceptions::fake() work at any point of a test
+        $this->app->bind(DeliveryWorker::class, static fn (Application $app): DeliveryWorker => (new DeliveryWorker(
+            $app->make('queue'),
+            $app->make('events'),
+            $app->make(ExceptionHandler::class),
+            static fn (): bool => $app->isDownForMaintenance(),
+        ))->setCache($app->make('cache.store')));
 
         $this->app->singleton(DeliveryDispatcher::class, static function (Application $app): DeliveryDispatcher {
             $config = $app->make('config');

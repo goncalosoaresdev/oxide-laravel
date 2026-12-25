@@ -6,14 +6,8 @@ namespace OxidePhp\Laravel\Queue;
 
 use Closure;
 use Illuminate\Container\Container;
-use Illuminate\Contracts\Events\Dispatcher;
-use Illuminate\Queue\Events\JobExceptionOccurred;
-use Illuminate\Queue\Events\JobProcessed;
-use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Failed\FailedJobProviderInterface;
-use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\QueueManager;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use OxidePhp\Laravel\Amqp\Delivery;
@@ -115,82 +109,14 @@ final class DeliveryDispatcher
             queue: $queueName,
         );
 
-        $events = $this->container->bound(Dispatcher::class)
-            ? $this->container->make(Dispatcher::class)
-            : null;
+        $this->container->make(DeliveryWorker::class)->run($job);
 
-        try {
-            $this->checkMaxAttemptsBeforeFire($job);
-
-            $events?->dispatch(new JobProcessing($this->connectionName, $job));
-
-            $job->fire();
-
-            if (! $job->isDeletedOrReleased() && ! $job->hasFailed()) {
-                $job->delete();
-            }
-
-            $events?->dispatch(new JobProcessed($this->connectionName, $job));
-
-            return $job->disposition();
-        } catch (Throwable $e) {
-            $events?->dispatch(new JobExceptionOccurred($this->connectionName, $job, $e));
-
-            $this->handleJobException($job, $e);
-
-            return $job->disposition();
-        }
-    }
-
-    private function checkMaxAttemptsBeforeFire(OxideJob $job): void
-    {
-        $maxTries = $job->maxTries();
-        $retryUntil = $job->retryUntil();
-
-        if ($retryUntil !== null && Carbon::now()->getTimestamp() >= $retryUntil) {
-            throw new MaxAttemptsExceededException(
-                $job->resolveName().' has timed out (retryUntil exceeded).'
-            );
+        $failure = $job->failure();
+        if ($failure !== null) {
+            $this->logFailedJob($job, $failure);
         }
 
-        if ($maxTries !== null && $maxTries > 0 && $job->attempts() > $maxTries) {
-            throw new MaxAttemptsExceededException(
-                $job->resolveName().' has been attempted too many times.'
-            );
-        }
-    }
-
-    private function handleJobException(OxideJob $job, Throwable $e): void
-    {
-        if ($job->isDeleted()) {
-            return;
-        }
-
-        if ($job->hasFailed()) {
-            $this->logFailedJob($job, $e);
-
-            return;
-        }
-
-        $maxTries = $job->maxTries() ?? 1;
-        $retryUntil = $job->retryUntil();
-        $exceededTries = $maxTries > 0 && $job->attempts() >= $maxTries;
-        $exceededTime = $retryUntil !== null && Carbon::now()->getTimestamp() >= $retryUntil;
-
-        if ($e instanceof MaxAttemptsExceededException || $exceededTries || $exceededTime) {
-            $job->fail($e);
-            $this->logFailedJob($job, $e);
-
-            return;
-        }
-
-        $backoff = $this->calculateBackoffSeconds($job);
-        $job->release($backoff);
-    }
-
-    private function calculateBackoffSeconds(OxideJob $job): int
-    {
-        return $this->resolveBackoffSeconds($job->backoff(), $job->attempts());
+        return $job->disposition();
     }
 
     private function resolveBackoffSeconds(mixed $backoff, int $attempts): int
